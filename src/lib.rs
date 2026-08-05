@@ -22,8 +22,7 @@ mod types;
 mod tests;
 
 pub use code::Code;
-// Re-exported for #193 / #199, which are the first consumers; `ExprSlot` is
-// already used by the model's mechanical bridges.
+
 #[allow(unused_imports)]
 pub use expr::{
     fill_hole, free_names, has_hole, substitute, ArenaId, Binder, BindingId, ExprArena, KtExpr,
