@@ -1,0 +1,44 @@
+name: Rust
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        rust: [1.85.0, stable]
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install Rust ${{ matrix.rust }}
+      run: |
+        rustup toolchain install ${{ matrix.rust }}
+        rustup default ${{ matrix.rust }}
+
+    - name: Install Rust toolchain
+      run: rustup component add rustfmt clippy
+
+    - name: Run clippy
+      run: cargo clippy --all-targets -- --deny warnings
+
+    - name: Run rustfmt
+      run: cargo fmt --check -- --config "unstable_features=true,imports_granularity=Crate,group_imports=StdExternalCrate"
+
+    - name: Build
+      run: cargo build
+
+    - name: Run tests
+      run: cargo test

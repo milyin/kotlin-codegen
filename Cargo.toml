@@ -1,0 +1,18 @@
+[package]
+name = "kotlin-codegen"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "A declaration model and renderer for generating Kotlin source code"
+license = "MIT OR Apache-2.0"
+authors = ["Michael Ilyin <milyin@gmail.com>"]
+repository = "https://github.com/milyin/kotlin-codegen"
+readme = "README.md"
+keywords = ["kotlin", "codegen", "code-generation"]
+categories = ["development-tools"]
+
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
