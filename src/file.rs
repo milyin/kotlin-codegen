@@ -74,8 +74,13 @@ pub fn merge_files(fragments: Vec<KtFile>) -> Result<Vec<KtFile>, WriteKotlinErr
                 let sigs = pkg_sigs.entry(f.name.clone()).or_default();
                 if sigs.iter().any(|s| s == &sig) {
                     return Err(WriteKotlinError::Other(format!(
-                        "duplicate function signature `{}` in package `{}`",
-                        f.name, frag.package
+                        "duplicate function signature `{}`({}) in package `{}`",
+                        f.name,
+                        sig.iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        frag.package
                     )));
                 }
                 sigs.push(sig);
