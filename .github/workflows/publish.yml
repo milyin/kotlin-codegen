@@ -59,7 +59,8 @@ jobs:
             echo "Cargo.toml contains $manifest_version, not $RELEASE_VERSION" >&2
             exit 1
           }
-          grep -Fq "## $RELEASE_VERSION" CHANGELOG.md || {
+          changelog_re="^## $(printf '%s' "$RELEASE_VERSION" | sed 's/[.]/[.]/g')"'([[:space:]]|$)'
+          grep -Eq "$changelog_re" CHANGELOG.md || {
             echo "CHANGELOG.md has no section for $RELEASE_VERSION" >&2
             exit 1
           }
