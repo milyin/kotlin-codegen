@@ -37,6 +37,19 @@ fn body_of(src: &str) -> &str {
 }
 
 #[test]
+fn suppressed_banner_and_empty_package_do_not_emit_leading_blank_line() {
+    let src = KtFile::new("")
+        .banner("")
+        .decl(
+            KtFun::new("f")
+                .returns(KtType::int())
+                .expr_body(Code::new().line("1")),
+        )
+        .render();
+    assert_eq!(src, "fun f(): Int = 1\n");
+}
+
+#[test]
 fn enum_class_with_from_int_companion() {
     let class = KtClass::new(
         ClassKind::Enum(vec![
