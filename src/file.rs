@@ -16,7 +16,10 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::model::KtFile;
+use super::{
+    model::{KtDecl, KtFile},
+    types::KtType,
+};
 
 /// Errors surfaced by Kotlin emission.
 #[derive(Debug)]
@@ -45,25 +48,42 @@ impl From<std::io::Error> for WriteKotlinError {
 /// Merge fragments into one [`KtFile`] per package (sorted package order;
 /// within a package, fragments keep their emission order). Fails on a
 /// duplicate top-level declaration name within a package — a single merged
-/// file can't hold two declarations of the same identity.
+/// file can't hold two declarations of the same identity. Same-named functions
+/// are allowed only when their Kotlin parameter type lists differ (overloads);
+/// identical signatures within a package are rejected here.
 pub fn merge_files(fragments: Vec<KtFile>) -> Result<Vec<KtFile>, WriteKotlinError> {
     let mut groups: BTreeMap<String, KtFile> = BTreeMap::new();
     let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // package → fun_name → list of param-type-lists already accepted
+    let mut fun_sigs: BTreeMap<String, BTreeMap<String, Vec<Vec<KtType>>>> = BTreeMap::new();
     for frag in fragments {
         let names = seen.entry(frag.package.clone()).or_default();
+        let pkg_sigs = fun_sigs.entry(frag.package.clone()).or_default();
         for d in &frag.decls {
-            // Functions may overload (same name, different signature) and Raw
-            // blocks are opaque; only class-like identities must be unique
-            // within a package's single merged file. The "valid overloads"
-            // assumption is now CHECKED upstream: jnigen's `validate_symbols`
-            // (issue #89) rejects two functions with the same erased JVM
-            // signature before any file is written, so a same-named function
-            // reaching here is a genuine overload.
+            // Functions may overload (same name, different Kotlin parameter
+            // types). We validate that here: two functions with identical
+            // parameter type lists in the same package are a genuine duplicate
+            // and are rejected. Note: JVM-erasure collisions (e.g.
+            // List<String> vs List<Int>) are not checked — that is a
+            // JNI-layer concern for higher-level tools.
+            //
+            // All other declaration kinds (classes, type aliases, properties)
+            // must have unique names within the merged file.
+            if let KtDecl::Fun(f) = d {
+                let sig: Vec<KtType> = f.params.iter().map(|p| p.ty.clone()).collect();
+                let sigs = pkg_sigs.entry(f.name.clone()).or_default();
+                if sigs.iter().any(|s| s == &sig) {
+                    return Err(WriteKotlinError::Other(format!(
+                        "duplicate function signature `{}` in package `{}`",
+                        f.name, frag.package
+                    )));
+                }
+                sigs.push(sig);
+                continue;
+            }
             let unique_required = matches!(
                 d,
-                super::model::KtDecl::Class(_)
-                    | super::model::KtDecl::TypeAlias { .. }
-                    | super::model::KtDecl::Property(_)
+                KtDecl::Class(_) | KtDecl::TypeAlias { .. } | KtDecl::Property(_)
             );
             if unique_required && !d.name().is_empty() && !names.insert(d.name().to_string()) {
                 return Err(WriteKotlinError::Other(format!(

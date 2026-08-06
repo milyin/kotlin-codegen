@@ -4,7 +4,7 @@ use super::*;
 fn reindent_nested_blocks() {
     let flat = "run {\nval __locks = ArrayList<NativeHandle>()\nwithSortedHandleLocks(__locks) {\nval p = x.ptr\nJNINative.call(p)\n}\n}";
     let mut out = String::new();
-    KtCode::raw_reindent(flat).render(0, &mut out);
+    Code::raw_reindent(flat).render(0, &mut out);
     assert_eq!(
             out,
             "run {\n    val __locks = ArrayList<NativeHandle>()\n    withSortedHandleLocks(__locks) {\n        val p = x.ptr\n        JNINative.call(p)\n    }\n}\n"
@@ -15,7 +15,7 @@ fn reindent_nested_blocks() {
 fn reindent_ignores_braces_in_strings_and_comments() {
     let flat = "val s = \"{ not a brace }\"\n// also { not } counted\nif (x) {\nf()\n}";
     let mut out = String::new();
-    KtCode::raw_reindent(flat).render(0, &mut out);
+    Code::raw_reindent(flat).render(0, &mut out);
     assert_eq!(
         out,
         "val s = \"{ not a brace }\"\n// also { not } counted\nif (x) {\n    f()\n}\n"
@@ -27,7 +27,7 @@ fn reindent_single_line_braces_balance() {
     // Balanced one-liners (lambdas) must not change the level.
     let flat = "val __cap = { __je: String? -> __cap_je = __je }\nval after = 1";
     let mut out = String::new();
-    KtCode::raw_reindent(flat).render(0, &mut out);
+    Code::raw_reindent(flat).render(0, &mut out);
     assert_eq!(
         out,
         "val __cap = { __je: String? -> __cap_je = __je }\nval after = 1\n"
@@ -38,13 +38,13 @@ fn reindent_single_line_braces_balance() {
 fn reindent_try_finally_continuation() {
     let flat = "try {\nf()\n} finally {\ng()\n}";
     let mut out = String::new();
-    KtCode::raw_reindent(flat).render(0, &mut out);
+    Code::raw_reindent(flat).render(0, &mut out);
     assert_eq!(out, "try {\n    f()\n} finally {\n    g()\n}\n");
 }
 
 #[test]
 fn blk_renders_nested() {
-    let c = KtCode::new()
+    let c = Code::new()
         .line("var x = 0")
         .blk("run {", |c| c.line("x += 1"));
     let mut out = String::new();
@@ -54,7 +54,7 @@ fn blk_renders_nested() {
 
 fn reindent_wrapped(flat: &str) -> String {
     let mut out = String::new();
-    KtCode::raw_reindent_wrapped(flat).render(0, &mut out);
+    Code::raw_reindent_wrapped(flat).render(0, &mut out);
     out
 }
 
