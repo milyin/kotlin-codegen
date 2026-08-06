@@ -22,7 +22,7 @@ mod types;
 mod tests;
 
 pub use code::KtCode;
-pub use file::{merge_files, write_files, WriteKotlinError};
+pub use file::{merge_files, merged_file_path, write_files, WriteKotlinError};
 pub use ident::{
     escape_kotlin_ident, is_kotlin_hard_keyword, is_valid_kotlin_ident, is_valid_kotlin_package,
     mangle_kotlin_ident, mangle_kotlin_package, KOTLIN_HARD_KEYWORDS,
@@ -32,5 +32,6 @@ pub use model::{
     KtFile, KtFun, KtFunInterface, KtFunSig, KtParam, KtProperty, KtSuperclass, KtSupertypes,
     KtVis,
 };
+pub use render::KOTLIN_BANNER;
 pub use slot::KtPropertyValue;
 pub use types::{ImportSet, KtType};
