@@ -22,7 +22,6 @@ mod types;
 mod tests;
 
 pub use code::Code;
-
 #[allow(unused_imports)]
 pub use expr::{
     fill_hole, free_names, has_hole, substitute, ArenaId, Binder, BindingId, ExprArena, KtExpr,
