@@ -400,10 +400,12 @@ fn check_scope<'a>(
 ///
 /// The receiver is part of the identity because Kotlin dispatches an extension
 /// on it — `Foo.f()` and `Bar.f()` are two declarations in one package, not a
-/// redeclaration.
+/// redeclaration. It is parenthesized on the same rule the renderer uses, so
+/// the diagnostic reads as the syntax it is describing.
 fn fun_signature(f: &KtFun) -> String {
     let params = param_signature(&f.params);
     match &f.receiver {
+        Some(r) if r.needs_receiver_parens() => format!("({r}).{}({params})", f.name),
         Some(r) => format!("{r}.{}({params})", f.name),
         None => format!("{}({params})", f.name),
     }

@@ -138,12 +138,24 @@ impl KtType {
     /// ```
     pub fn render_receiver(&self, imports: &mut ImportSet) -> String {
         let rendered = self.render(imports);
-        match self {
-            KtType::Function {
-                nullable: false, ..
-            } => format!("({rendered})"),
-            _ => rendered,
+        if self.needs_receiver_parens() {
+            format!("({rendered})")
+        } else {
+            rendered
         }
+    }
+
+    /// Whether writing this type in receiver position needs parentheses added
+    /// around it. True only for a non-nullable function type — a nullable one
+    /// is already parenthesized by [`Self::render`] and by its `Display`.
+    pub(crate) fn needs_receiver_parens(&self) -> bool {
+        matches!(
+            self,
+            KtType::Function {
+                nullable: false,
+                ..
+            }
+        )
     }
 
     /// Render to Kotlin source, registering imports in `imports`.

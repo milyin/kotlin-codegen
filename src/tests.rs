@@ -1757,3 +1757,26 @@ fn a_named_receiver_is_rendered_unchanged() {
         "Cb?"
     );
 }
+
+#[test]
+fn a_duplicate_on_a_function_type_receiver_reads_as_kotlin_syntax() {
+    // The diagnostic parenthesizes the receiver on the same rule the renderer
+    // uses, so what it prints matches what would be emitted.
+    let ext = || {
+        KtFun::new("asRaw")
+            .receiver(KtType::lambda(
+                [("value".to_string(), KtType::int())],
+                KtType::unit(),
+            ))
+            .body(KtCode::new())
+    };
+    let f = KtFile::new("io.p").decl(ext()).decl(ext());
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert!(
+        diags[0]
+            .message
+            .contains("`((value: Int) -> Unit).asRaw()`"),
+        "{diags:#?}"
+    );
+}

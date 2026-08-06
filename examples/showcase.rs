@@ -343,7 +343,11 @@ fn session_fragment() -> KtFile {
             KtType::unit(),
         ))
         .returns(KtType::cls("io.example.api.internal.RawSink"))
-        .expr_body(KtCode::new().line("RawSink { raw -> this(raw) }"));
+        // The proxy adapts a typed callback to the raw one the natives call,
+        // so it has to narrow `Reply` to the `Sample` the receiver takes.
+        .expr_body(
+            KtCode::new().line("RawSink { raw -> if (raw is Reply.Value) this(raw.sample) }"),
+        );
 
     KtFile::new("io.example.api")
         // FQNs named only from raw body text, which the model cannot see.
