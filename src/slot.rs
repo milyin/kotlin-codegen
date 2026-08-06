@@ -21,7 +21,9 @@ impl KtPropertyValue {
     pub fn collect_imports(&self, sink: &mut Vec<String>) {
         match self {
             KtPropertyValue::None => {}
-            KtPropertyValue::Initializer(c) | KtPropertyValue::Delegate(c) => c.collect_imports(sink),
+            KtPropertyValue::Initializer(c) | KtPropertyValue::Delegate(c) => {
+                c.collect_imports(sink)
+            }
         }
     }
 }
