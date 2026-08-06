@@ -957,9 +957,24 @@ fn validation_reports_every_problem_not_just_the_first() {
         .decl(KtProperty::val("c").initializer("2"));
     let diags = f.validate();
     assert_eq!(diags.len(), 3, "{diags:#?}");
-    assert!(diags.iter().all(|d| d.check == Check::DuplicateDeclaration));
     assert!(diags.iter().all(|d| d.severity == Severity::Error));
     assert!(diags.iter().all(|d| d.scope == "io.p"));
+    // Two classes collide in the type namespace, the properties in the value
+    // namespace — separate checks, reported together.
+    assert_eq!(
+        diags
+            .iter()
+            .filter(|d| d.check == Check::DuplicateType)
+            .count(),
+        2
+    );
+    assert_eq!(
+        diags
+            .iter()
+            .filter(|d| d.check == Check::DuplicateValue)
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -968,17 +983,17 @@ fn a_check_can_be_downgraded_or_switched_off() {
         .decl(KtClass::class_("A"))
         .decl(KtClass::class_("A"));
 
-    let warned = f.validate_with(&ValidationPolicy::new().warn(Check::DuplicateDeclaration));
+    let warned = f.validate_with(&ValidationPolicy::new().warn(Check::DuplicateType));
     assert_eq!(warned.len(), 1);
     assert_eq!(warned[0].severity, Severity::Warning);
 
-    let off = f.validate_with(&ValidationPolicy::new().allow(Check::DuplicateDeclaration));
+    let off = f.validate_with(&ValidationPolicy::new().allow(Check::DuplicateType));
     assert!(off.is_empty());
 }
 
 #[test]
 fn a_warning_does_not_stop_merging_but_is_returned() {
-    let policy = ValidationPolicy::new().warn(Check::DuplicateDeclaration);
+    let policy = ValidationPolicy::new().warn(Check::DuplicateType);
     let frags = vec![
         KtFile::new("io.p").decl(KtClass::class_("A")),
         KtFile::new("io.p").decl(KtClass::class_("A")),
@@ -1007,9 +1022,9 @@ fn validation_error_message_lists_each_diagnostic() {
     let err = merge_files(frags).expect_err("duplicates");
     let text = err.to_string();
     assert!(text.contains("2 Kotlin validation error(s)"), "{text}");
-    assert!(text.contains("duplicate declaration `A`"), "{text}");
-    assert!(text.contains("duplicate declaration `B`"), "{text}");
-    assert!(text.contains("duplicate-declaration"), "{text}");
+    assert!(text.contains("duplicate type `A`"), "{text}");
+    assert!(text.contains("duplicate type `B`"), "{text}");
+    assert!(text.contains("duplicate-type"), "{text}");
 }
 
 #[test]
@@ -1105,5 +1120,162 @@ fn a_raw_blocks_name_is_an_identity_not_an_identifier() {
         name: "__hoisted::singleton#1".to_string(),
         code: KtCode::new().line("internal val x = 1"),
     });
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn a_class_and_a_property_may_share_a_name() {
+    // Kotlin keeps types and values in separate namespaces, so this is legal —
+    // and was rejected before the namespaces were split.
+    let f = KtFile::new("io.p")
+        .decl(KtClass::class_("Foo"))
+        .decl(KtProperty::val("Foo").initializer("1"))
+        .decl(KtFun::new("Foo").body(KtCode::new()));
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn functions_overload_on_parameter_types() {
+    let f = KtFile::new("io.p")
+        .decl(
+            KtFun::new("send")
+                .param(KtParam::new("v", KtType::int()))
+                .body(KtCode::new()),
+        )
+        .decl(
+            KtFun::new("send")
+                .param(KtParam::new("v", KtType::string()))
+                .body(KtCode::new()),
+        )
+        .decl(KtFun::new("send").body(KtCode::new()));
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn functions_with_identical_parameter_types_collide() {
+    // Return type is not part of the signature: Kotlin rejects these as a
+    // redeclaration whatever they return.
+    let f = KtFile::new("io.p")
+        .decl(
+            KtFun::new("send")
+                .param(KtParam::new("v", KtType::int()))
+                .returns(KtType::boolean())
+                .body(KtCode::new()),
+        )
+        .decl(
+            KtFun::new("send")
+                .param(KtParam::new("other", KtType::int()))
+                .returns(KtType::long())
+                .body(KtCode::new()),
+        );
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::DuplicateFunction);
+    assert!(diags[0].message.contains("`send(Int)`"), "{diags:#?}");
+}
+
+#[test]
+fn duplicates_inside_a_class_body_are_found() {
+    // Where nearly all generated functions actually live — and where the old
+    // top-level-only check never looked.
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("Session")
+            .member(KtFun::new("close").body(KtCode::new()))
+            .member(KtFun::new("close").body(KtCode::new()))
+            .companion(
+                KtCompanion::new()
+                    .member(KtFun::new("of").body(KtCode::new()))
+                    .member(KtFun::new("of").body(KtCode::new())),
+            ),
+    );
+    let diags = f.validate();
+    assert_eq!(diags.len(), 2, "{diags:#?}");
+    assert!(diags.iter().all(|d| d.check == Check::DuplicateFunction));
+    assert_eq!(diags[0].scope, "io.p/Session");
+    assert_eq!(diags[1].scope, "io.p/Session/Companion");
+}
+
+#[test]
+fn a_ctor_property_collides_with_a_member_property() {
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("P")
+            .ctor_param(KtCtorParam::new("id", KtType::long()).val())
+            .member(KtProperty::val("id").initializer("0")),
+    );
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::DuplicateValue);
+    assert_eq!(diags[0].scope, "io.p/P");
+}
+
+#[test]
+fn a_plain_ctor_parameter_declares_nothing() {
+    // Not a `val`/`var`, so it is constructor-local and cannot collide with a
+    // member of the same name.
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("P")
+            .ctor_param(KtCtorParam::new("id", KtType::long()))
+            .member(KtProperty::val("id").initializer("0")),
+    );
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn duplicate_fun_interfaces_are_found() {
+    // Never checked at all before: two of these merged into a broken file.
+    let f = KtFile::new("io.p")
+        .decl(KtFunInterface::new("Handler", KtFunSig::new("run")))
+        .decl(KtFunInterface::new("Handler", KtFunSig::new("run")));
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::DuplicateType);
+}
+
+#[test]
+fn a_class_and_a_typealias_collide() {
+    let f = KtFile::new("io.p")
+        .decl(KtClass::class_("Foo"))
+        .decl(KtDecl::TypeAlias {
+            vis: KtVis::Public,
+            name: "Foo".to_string(),
+            target: KtType::int(),
+        });
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::DuplicateType);
+}
+
+#[test]
+fn identical_raw_blocks_merge_but_differing_ones_are_an_error() {
+    let raw = |code: &str| KtDecl::Raw {
+        name: "__Builder".to_string(),
+        code: KtCode::new().line(code),
+    };
+
+    // Two fragments hoisting the same singleton: deduplication, not a mistake.
+    let merged = merge_files(vec![
+        KtFile::new("io.p").decl(raw("internal val __Builder = 1")),
+        KtFile::new("io.p").decl(raw("internal val __Builder = 1")),
+    ])
+    .expect("identical raw blocks merge");
+    assert_eq!(merged[0].decls.len(), 1);
+
+    // Two different blocks claiming one identity is a genuine collision.
+    let err = merge_files(vec![
+        KtFile::new("io.p").decl(raw("internal val __Builder = 1")),
+        KtFile::new("io.p").decl(raw("internal val __Builder = 2")),
+    ])
+    .expect_err("differing raw blocks collide");
+    assert!(err.to_string().contains("duplicate raw block"), "{err}");
+}
+
+#[test]
+fn a_nested_class_is_its_own_scope() {
+    // `Inner.value` and `Outer.value` do not collide.
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("Outer")
+            .member(KtProperty::val("value").initializer("1"))
+            .member(KtClass::class_("Inner").member(KtProperty::val("value").initializer("2"))),
+    );
     assert!(f.validate().is_empty(), "{:#?}", f.validate());
 }

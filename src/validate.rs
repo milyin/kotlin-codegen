@@ -22,11 +22,11 @@
 //! generator. The checks run on the *write* path instead
 //! ([`merge_files`](super::merge_files), [`write_files`](super::write_files)).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ident::{is_valid_kotlin_package, is_writable_kotlin_ident},
-    model::{KtClass, KtDecl, KtFile},
+    model::{KtClass, KtCtorParam, KtDecl, KtFile, KtParam},
 };
 
 /// Which check produced a [`Diagnostic`].
@@ -40,8 +40,20 @@ pub enum Check {
     InvalidIdentifier,
     /// A file's package is not a legal Kotlin package path.
     InvalidPackage,
-    /// Two top-level declarations in one package share a name.
-    DuplicateDeclaration,
+    /// Two type declarations in one scope share a name — classes, `fun
+    /// interface`s and type aliases all live in Kotlin's *classifier*
+    /// namespace.
+    DuplicateType,
+    /// Two value declarations in one scope share a name — properties and
+    /// `val`/`var` constructor parameters.
+    DuplicateValue,
+    /// Two functions in one scope share a name *and* a parameter type list.
+    /// Same-named functions with different parameters are overloads and pass.
+    DuplicateFunction,
+    /// Two `Raw` blocks in one scope share a name. Identical ones are merged
+    /// rather than reported (see [`merge_files`](super::merge_files)), so this
+    /// means two different blocks are claiming one identity.
+    DuplicateRaw,
     /// Two distinct FQNs referenced from raw text share a simple name, so the
     /// text cannot be made to refer to both.
     ImportCollision,
@@ -53,7 +65,10 @@ impl Check {
         match self {
             Check::InvalidIdentifier => "invalid-identifier",
             Check::InvalidPackage => "invalid-package",
-            Check::DuplicateDeclaration => "duplicate-declaration",
+            Check::DuplicateType => "duplicate-type",
+            Check::DuplicateValue => "duplicate-value",
+            Check::DuplicateFunction => "duplicate-function",
+            Check::DuplicateRaw => "duplicate-raw",
             Check::ImportCollision => "import-collision",
         }
     }
@@ -112,9 +127,9 @@ impl std::fmt::Display for Diagnostic {
 ///
 /// ```
 /// use kotlin_codegen::{Check, Severity, ValidationPolicy};
-/// let policy = ValidationPolicy::new().warn(Check::DuplicateDeclaration);
+/// let policy = ValidationPolicy::new().warn(Check::DuplicateType);
 /// assert_eq!(
-///     policy.severity_of(Check::DuplicateDeclaration),
+///     policy.severity_of(Check::DuplicateType),
 ///     Some(Severity::Warning)
 /// );
 /// ```
@@ -201,34 +216,137 @@ impl KtFile {
     pub fn validate_with(&self, policy: &ValidationPolicy) -> Vec<Diagnostic> {
         let mut d = Diagnostics::new(policy);
         check_identifiers(self, &mut d);
-        check_top_level_names(self, &mut d);
+        check_scope(&self.decls, &[], &self.package, &mut d);
         check_extra_imports(self, &mut d);
         d.finish()
     }
 }
 
-/// Two top-level declarations in one package sharing a name.
+/// The names declared in one scope must not collide — but Kotlin keeps three
+/// *separate* namespaces, so what counts as a collision depends on the kind.
 ///
-/// Functions are exempt because same-named functions may be overloads, and
-/// `Raw` blocks are opaque. Both of those are revisited when the check learns
-/// about scopes and namespaces; this is the rule as it has always stood.
-fn check_top_level_names(file: &KtFile, d: &mut Diagnostics<'_>) {
-    let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
-    for decl in &file.decls {
-        let unique_required = matches!(
-            decl,
-            KtDecl::Class(_) | KtDecl::TypeAlias { .. } | KtDecl::Property(_)
-        );
-        if !unique_required || decl.name().is_empty() {
-            continue;
-        }
-        if seen.insert(decl.name(), ()).is_some() {
+/// A scope is one declaration container: the file, a class body, a companion
+/// body. Nested classes and companions are walked recursively, which is where
+/// most generated declarations actually live.
+///
+/// | Namespace | Holds | Rule |
+/// |---|---|---|
+/// | types | classes, `fun interface`s, type aliases | unique by name |
+/// | values | properties, `val`/`var` constructor parameters | unique by name |
+/// | functions | functions | unique by name **and** parameter types |
+///
+/// Keeping types and values apart is what allows `class Foo` and `val Foo` to
+/// coexist, which Kotlin permits and this check used to reject.
+///
+/// **Limitation.** There is no type resolver here, so parameter types are
+/// compared *as written*: `io.p.Foo` and `Foo` are different keys even when
+/// they name the same type, and `fun <T> f(x: T)` does not collide with
+/// `fun <R> f(x: R)`. The check therefore misses some real duplicates. It is a
+/// net, not a proof — and a net that never catches a fish it shouldn't.
+fn check_scope<'a>(
+    decls: &'a [KtDecl],
+    ctor_params: &'a [KtCtorParam],
+    scope: &str,
+    d: &mut Diagnostics<'_>,
+) {
+    let mut types: BTreeSet<&str> = BTreeSet::new();
+    let mut values: BTreeSet<&str> = BTreeSet::new();
+    let mut funs: BTreeSet<(&str, String)> = BTreeSet::new();
+    let mut raws: BTreeSet<&str> = BTreeSet::new();
+
+    // `val`/`var` constructor parameters are properties of the class, so they
+    // share the value namespace with its members. A plain (non-property)
+    // parameter is constructor-local and declares nothing.
+    for p in ctor_params.iter().filter(|p| p.prop.is_some()) {
+        if !p.name.is_empty() && !values.insert(&p.name) {
             d.push(
-                Check::DuplicateDeclaration,
-                &file.package,
-                format!("duplicate declaration `{}`", decl.name()),
+                Check::DuplicateValue,
+                scope,
+                format!("duplicate value `{}` (constructor property)", p.name),
             );
         }
+    }
+
+    for decl in decls {
+        match decl {
+            KtDecl::Class(c) => {
+                declare_name(&mut types, &c.name, Check::DuplicateType, "type", scope, d);
+                check_class_scope(c, scope, d);
+            }
+            KtDecl::FunInterface(i) => {
+                declare_name(&mut types, &i.name, Check::DuplicateType, "type", scope, d);
+            }
+            KtDecl::TypeAlias { name, .. } => {
+                declare_name(&mut types, name, Check::DuplicateType, "type", scope, d);
+            }
+            KtDecl::Property(p) => {
+                declare_name(
+                    &mut values,
+                    &p.name,
+                    Check::DuplicateValue,
+                    "value",
+                    scope,
+                    d,
+                );
+            }
+            KtDecl::Fun(f) => {
+                if f.name.is_empty() {
+                    continue;
+                }
+                let sig = param_signature(&f.params);
+                if !funs.insert((&f.name, sig.clone())) {
+                    d.push(
+                        Check::DuplicateFunction,
+                        scope,
+                        format!("duplicate function `{}({sig})`", f.name),
+                    );
+                }
+            }
+            KtDecl::Raw { name, .. } => {
+                declare_name(&mut raws, name, Check::DuplicateRaw, "raw block", scope, d);
+            }
+        }
+    }
+}
+
+/// A function's parameter types as written, which is the only signature the
+/// model can offer — see the note on [`check_scope`].
+fn param_signature(params: &[KtParam]) -> String {
+    params
+        .iter()
+        .map(|p| p.ty.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn declare_name<'a>(
+    set: &mut BTreeSet<&'a str>,
+    name: &'a str,
+    check: Check,
+    what: &str,
+    scope: &str,
+    d: &mut Diagnostics<'_>,
+) {
+    if name.is_empty() {
+        return;
+    }
+    if !set.insert(name) {
+        d.push(check, scope, format!("duplicate {what} `{name}`"));
+    }
+}
+
+/// A class body is its own scope, and so is its companion's.
+fn check_class_scope(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
+    let inner = format!("{scope}/{}", c.name);
+    check_scope(&c.members, c.ctor_params(), &inner, d);
+    if let Some(comp) = &c.companion {
+        // Only an explicitly named companion declares a type name in the
+        // enclosing scope. The implicit `Companion` is a name this crate
+        // supplies rather than one the model declares, so treating it as a
+        // declaration could fire on a generator that manages the collision
+        // itself.
+        let cscope = format!("{inner}/{}", comp.name.as_deref().unwrap_or("Companion"));
+        check_scope(&comp.members, &[], &cscope, d);
     }
 }
 
