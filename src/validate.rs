@@ -26,7 +26,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ident::{is_valid_kotlin_package, is_writable_kotlin_ident},
-    model::{KtBody, KtClass, KtClassKind, KtClassModifier, KtCtorParam, KtDecl, KtFile, KtParam},
+    model::{
+        KtBody, KtClass, KtClassKind, KtClassModifier, KtCompanion, KtCtorParam, KtDecl, KtFile,
+        KtParam,
+    },
     slot::KtPropertyValue,
 };
 
@@ -278,7 +281,7 @@ impl KtFile {
     pub fn validate_with(&self, policy: &ValidationPolicy) -> Vec<Diagnostic> {
         let mut d = Diagnostics::new(policy);
         check_identifiers(self, &mut d);
-        check_scope(&self.decls, &[], &self.package, &mut d);
+        check_scope(&self.decls, &[], None, &self.package, &mut d);
         check_shapes(&self.decls, Container::File, &self.package, &mut d);
         check_extra_imports(self, &mut d);
         d.finish()
@@ -309,6 +312,7 @@ impl KtFile {
 fn check_scope<'a>(
     decls: &'a [KtDecl],
     ctor_params: &'a [KtCtorParam],
+    companion: Option<&'a KtCompanion>,
     scope: &str,
     d: &mut Diagnostics<'_>,
 ) {
@@ -370,6 +374,24 @@ fn check_scope<'a>(
             }
         }
     }
+
+    // A *named* companion object is a classifier nested in this class, so its
+    // name shares the type namespace with the class's other type members —
+    // `class Factory` alongside `companion object Factory` is a redeclaration.
+    //
+    // The implicit `Companion` is deliberately left out: that name is one this
+    // crate supplies rather than one the model declares, so treating it as a
+    // declaration could fire on a generator that manages the collision itself
+    // by renaming the companion.
+    if let Some(name) = companion.and_then(|c| c.name.as_deref()) {
+        if !name.is_empty() && !types.insert(name) {
+            d.push(
+                Check::DuplicateType,
+                scope,
+                format!("companion object `{name}` collides with another type of that name"),
+            );
+        }
+    }
 }
 
 /// A function's parameter types as written, which is the only signature the
@@ -401,15 +423,18 @@ fn declare_name<'a>(
 /// A class body is its own scope, and so is its companion's.
 fn check_class_scope(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
     let inner = scope_join(scope, &c.name);
-    check_scope(&c.members, c.ctor_params(), &inner, d);
+    // The companion is part of this class's scope, not a member of it — its
+    // name is declared here, while its body is a scope of its own.
+    check_scope(
+        &c.members,
+        c.ctor_params(),
+        c.companion.as_deref(),
+        &inner,
+        d,
+    );
     if let Some(comp) = &c.companion {
-        // Only an explicitly named companion declares a type name in the
-        // enclosing scope. The implicit `Companion` is a name this crate
-        // supplies rather than one the model declares, so treating it as a
-        // declaration could fire on a generator that manages the collision
-        // itself.
         let cscope = scope_join(&inner, comp.name.as_deref().unwrap_or("Companion"));
-        check_scope(&comp.members, &[], &cscope, d);
+        check_scope(&comp.members, &[], None, &cscope, d);
     }
 }
 

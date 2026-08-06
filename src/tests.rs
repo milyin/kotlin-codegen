@@ -1545,3 +1545,54 @@ fn kt_decl_variants_stay_close_in_size() {
          box a field before clippy does it for you"
     );
 }
+
+#[test]
+fn a_named_companion_collides_with_a_nested_type_of_that_name() {
+    // Kotlin: "Conflicting declarations: class Factory, companion object
+    // Factory" — both are classifiers nested in `Outer`.
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("Outer")
+            .member(KtClass::class_("Factory"))
+            .companion(KtCompanion::named("Factory")),
+    );
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::DuplicateType);
+    assert_eq!(diags[0].scope, "io.p/Outer");
+    assert!(diags[0].message.contains("companion object `Factory`"));
+}
+
+#[test]
+fn a_named_companion_may_reuse_a_name_from_another_namespace() {
+    // A property and a function named `Factory` are values, not types.
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("Outer")
+            .member(KtProperty::val("Factory").initializer("1"))
+            .member(KtFun::new("Factory").body(KtCode::new()))
+            .companion(KtCompanion::named("Factory")),
+    );
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn an_anonymous_companion_declares_no_name() {
+    // `Companion` is a name this crate supplies, not one the model declares,
+    // so a generator that manages the collision itself is not second-guessed.
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("Outer")
+            .member(KtClass::class_("Companion"))
+            .companion(KtCompanion::new()),
+    );
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn a_named_companion_does_not_collide_across_class_scopes() {
+    // Each class is its own scope, so two classes may both have a companion
+    // named `Factory`, and a sibling class may share the name too.
+    let f = KtFile::new("io.p")
+        .decl(KtClass::class_("A").companion(KtCompanion::named("Factory")))
+        .decl(KtClass::class_("B").companion(KtCompanion::named("Factory")))
+        .decl(KtClass::class_("Factory"));
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}

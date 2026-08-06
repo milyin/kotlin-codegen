@@ -236,9 +236,16 @@ tallies inside a scope, because Kotlin does:
 
 | Namespace | Holds | Rule |
 |---|---|---|
-| Types | classes, `fun interface`s, type aliases, nested classes | unique by name |
+| Types | classes, `fun interface`s, type aliases, nested classes, a *named* companion object | unique by name |
 | Values | properties, `val`/`var` constructor parameters | unique by name |
 | Functions | functions | unique by name **and parameter types** |
+
+A named companion object belongs in the type namespace of the class holding it,
+because `class Factory` alongside `companion object Factory` is a
+redeclaration. An *anonymous* one is deliberately left out: `Companion` is a
+name this crate supplies rather than one the model declares, so treating it as
+a declaration could fire on a generator that manages the collision itself by
+renaming the companion.
 
 **A limitation to write down:** the crate has no type resolver, so it compares
 types as *written*. `io.p.Foo` and `Foo` look different to it even when they're
