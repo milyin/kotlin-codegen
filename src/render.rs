@@ -107,7 +107,7 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
             }
         }
         KtDecl::Fun(f) => collect_fun_imports(f, sink),
-        KtDecl::FunInterface(i) => collect_fun_imports(&i.method, sink),
+        KtDecl::FunInterface(i) => collect_fun_sig_imports(&i.method, sink),
         KtDecl::Property(p) => {
             p.value.collect_imports(sink);
             if let Some(a) = &p.accessors {
@@ -135,7 +135,16 @@ fn collect_fun_imports(f: &KtFun, sink: &mut Vec<String>) {
         KtBody::Expr(c) | KtBody::Block(c) => c.collect_imports(sink),
         KtBody::None => {}
     }
-    for p in &f.params {
+    collect_param_imports(&f.params, sink);
+}
+
+/// A signature has no body, so only parameter defaults can carry imports.
+fn collect_fun_sig_imports(f: &KtFunSig, sink: &mut Vec<String>) {
+    collect_param_imports(&f.params, sink);
+}
+
+fn collect_param_imports(params: &[KtParam], sink: &mut Vec<String>) {
+    for p in params {
         if let Some(default) = &p.default {
             default.collect_imports(sink);
         }
@@ -408,17 +417,63 @@ fn render_type_wrapped(
     s
 }
 
-fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String) {
-    if let Some(doc) = &f.kdoc {
+/// The parts of a declaration that render as a function signature. Lets
+/// [`KtFun`] and [`KtFunSig`] share one layout implementation — including the
+/// width-driven parameter breaking — without either owning the other.
+struct SigView<'a> {
+    kdoc: Option<&'a String>,
+    annotations: &'a [String],
+    vis: KtVis,
+    modifiers: &'a [String],
+    generics: &'a [String],
+    name: &'a str,
+    params: &'a [KtParam],
+    ret: Option<&'a KtType>,
+}
+
+impl<'a> From<&'a KtFun> for SigView<'a> {
+    fn from(f: &'a KtFun) -> Self {
+        SigView {
+            kdoc: f.kdoc.as_ref(),
+            annotations: &f.annotations,
+            vis: f.vis,
+            modifiers: &f.modifiers,
+            generics: &f.generics,
+            name: &f.name,
+            params: &f.params,
+            ret: f.ret.as_ref(),
+        }
+    }
+}
+
+impl<'a> From<&'a KtFunSig> for SigView<'a> {
+    fn from(f: &'a KtFunSig) -> Self {
+        SigView {
+            kdoc: f.kdoc.as_ref(),
+            annotations: &f.annotations,
+            vis: f.vis,
+            modifiers: &[],
+            generics: &f.generics,
+            name: &f.name,
+            params: &f.params,
+            ret: f.ret.as_ref(),
+        }
+    }
+}
+
+/// Everything up to but not including the body: kdoc, annotations, visibility,
+/// modifiers, `fun <generics> name(params): Ret`.
+fn render_fun_signature(f: &SigView<'_>, level: usize, imports: &mut ImportSet, out: &mut String) {
+    if let Some(doc) = f.kdoc {
         render_kdoc(doc, level, out);
     }
-    for a in &f.annotations {
+    for a in f.annotations {
         indent(level, out);
         out.push_str(&format!("@{a}\n"));
     }
     indent(level, out);
     out.push_str(f.vis.prefix());
-    for m in &f.modifiers {
+    for m in f.modifiers {
         out.push_str(m);
         out.push(' ');
     }
@@ -426,7 +481,7 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
     if !f.generics.is_empty() {
         out.push_str(&format!("<{}> ", f.generics.join(", ")));
     }
-    out.push_str(&f.name);
+    out.push_str(f.name);
     let ps: Vec<String> = f
         .params
         .iter()
@@ -440,7 +495,7 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
         .collect();
     // Render the return-type suffix up front so the width decision accounts for
     // the whole signature.
-    let ret_suffix = match &f.ret {
+    let ret_suffix = match f.ret {
         Some(rt) => {
             let rendered = rt.render(imports);
             if rendered != KtType::UNIT {
@@ -461,7 +516,7 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
         // parameter whose type is itself a wide function type breaks its own
         // parameters one-per-line too (see `render_signature_param`).
         out.push_str("(\n");
-        for p in &f.params {
+        for p in f.params {
             indent(level + 1, out);
             out.push_str(&render_signature_param(p, imports, level + 1));
             out.push_str(",\n");
@@ -472,6 +527,16 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
     } else {
         out.push_str(&single_line);
     }
+}
+
+/// An abstract member: a signature and nothing else.
+fn render_fun_sig(f: &KtFunSig, level: usize, imports: &mut ImportSet, out: &mut String) {
+    render_fun_signature(&f.into(), level, imports, out);
+    out.push('\n');
+}
+
+fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String) {
+    render_fun_signature(&f.into(), level, imports, out);
     match &f.body {
         KtBody::None => out.push('\n'),
         KtBody::Expr(c) => {
@@ -513,7 +578,7 @@ fn render_fun_interface(
         out.push_str(&format!("<{}>", i.type_params.join(", ")));
     }
     out.push_str(" {\n");
-    render_fun(&i.method, level + 1, imports, out);
+    render_fun_sig(&i.method, level + 1, imports, out);
     indent(level, out);
     out.push_str("}\n");
 }

@@ -130,12 +130,95 @@ impl From<KtProperty> for KtDecl {
     }
 }
 
+/// A function *signature*: everything a [`KtFun`] has except a body and
+/// modifiers.
+///
+/// This is what an abstract member is — a `fun interface`'s single method, an
+/// interface member, an abstract class member. Having no body field at all is
+/// what makes a bodied SAM method unrepresentable: a `fun interface` whose one
+/// method has a body has no abstract method, and does not compile.
+///
+/// Converts into [`KtFun`] (with [`KtBody::None`]) and so into [`KtDecl`], for
+/// use as an interface member; [`KtFun::signature`] goes the other way.
+#[derive(Clone, Debug)]
+pub struct KtFunSig {
+    pub name: String,
+    pub vis: KtVis,
+    pub annotations: Vec<String>,
+    pub kdoc: Option<String>,
+    /// Generic type-variable names: `["R"]` → `fun <R> …`.
+    pub generics: Vec<String>,
+    pub params: Vec<KtParam>,
+    pub ret: Option<KtType>,
+}
+
+impl KtFunSig {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            vis: KtVis::Default,
+            annotations: Vec::new(),
+            kdoc: None,
+            generics: Vec::new(),
+            params: Vec::new(),
+            ret: None,
+        }
+    }
+    pub fn vis(mut self, v: KtVis) -> Self {
+        self.vis = v;
+        self
+    }
+    pub fn annotation(mut self, a: impl Into<String>) -> Self {
+        self.annotations.push(a.into());
+        self
+    }
+    pub fn kdoc(mut self, d: impl Into<String>) -> Self {
+        self.kdoc = Some(d.into());
+        self
+    }
+    pub fn generic(mut self, g: impl Into<String>) -> Self {
+        self.generics.push(g.into());
+        self
+    }
+    pub fn param(mut self, p: KtParam) -> Self {
+        self.params.push(p);
+        self
+    }
+    pub fn returns(mut self, ty: KtType) -> Self {
+        self.ret = Some(ty);
+        self
+    }
+}
+
+impl From<KtFunSig> for KtFun {
+    /// A signature as a body-less function — an abstract member.
+    fn from(s: KtFunSig) -> Self {
+        KtFun {
+            name: s.name,
+            vis: s.vis,
+            modifiers: Vec::new(),
+            annotations: s.annotations,
+            kdoc: s.kdoc,
+            generics: s.generics,
+            params: s.params,
+            ret: s.ret,
+            body: KtBody::None,
+        }
+    }
+}
+
+impl From<KtFunSig> for KtDecl {
+    fn from(s: KtFunSig) -> Self {
+        KtDecl::Fun(s.into())
+    }
+}
+
 /// A `fun interface` (SAM) declaration: exactly one abstract method.
 ///
-/// The method is a [`KtFun`] rendered without a body ([`KtBody::None`]); its
-/// JNI-callable JVM name is the method's `name` verbatim — keep the interface
-/// and the method `public` and its params free of `@JvmInline` value classes,
-/// or Kotlin mangles the JVM method name and native `GetMethodID` fails at
+/// The method is a [`KtFunSig`], so it cannot carry a body; its JNI-callable
+/// JVM name is the method's `name` verbatim — keep the interface and the
+/// method `public` and its params free of `@JvmInline` value classes, or
+/// Kotlin mangles the JVM method name and native `GetMethodID` fails at
 /// runtime.
 #[derive(Clone, Debug)]
 pub struct KtFunInterface {
@@ -145,11 +228,11 @@ pub struct KtFunInterface {
     pub type_params: Vec<String>,
     pub kdoc: Option<String>,
     /// The single abstract method.
-    pub method: KtFun,
+    pub method: KtFunSig,
 }
 
 impl KtFunInterface {
-    pub fn new(name: impl Into<String>, method: KtFun) -> Self {
+    pub fn new(name: impl Into<String>, method: KtFunSig) -> Self {
         Self {
             vis: KtVis::Default,
             name: name.into(),
@@ -715,6 +798,21 @@ impl KtFun {
     pub fn expr_body(mut self, c: KtCode) -> Self {
         self.body = KtBody::Expr(c);
         self
+    }
+
+    /// This function's signature: same name, generics, parameters and return
+    /// type, with the body and modifiers dropped. What a concrete member looks
+    /// like as an interface abstract.
+    pub fn signature(&self) -> KtFunSig {
+        KtFunSig {
+            name: self.name.clone(),
+            vis: self.vis,
+            annotations: self.annotations.clone(),
+            kdoc: self.kdoc.clone(),
+            generics: self.generics.clone(),
+            params: self.params.clone(),
+            ret: self.ret.clone(),
+        }
     }
 }
 
