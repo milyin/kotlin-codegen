@@ -160,6 +160,48 @@ pub fn escape_kotlin_ident(s: &str) -> String {
     format!("`{cleaned}`")
 }
 
+/// Whether `s` is an already back-ticked identifier — the form
+/// [`escape_kotlin_ident`] produces, and a legal way to write a name Kotlin
+/// would otherwise reject.
+///
+/// ```
+/// use kotlin_codegen::is_escaped_kotlin_ident;
+/// assert!(is_escaped_kotlin_ident("`object`"));
+/// assert!(is_escaped_kotlin_ident("`my name`"));
+/// assert!(!is_escaped_kotlin_ident("object")); // not escaped
+/// assert!(!is_escaped_kotlin_ident("``")); // empty inside
+/// assert!(!is_escaped_kotlin_ident("`a.b`")); // illegal even in back-ticks
+/// ```
+pub fn is_escaped_kotlin_ident(s: &str) -> bool {
+    let Some(inner) = s.strip_prefix('`').and_then(|r| r.strip_suffix('`')) else {
+        return false;
+    };
+    !inner.is_empty()
+        && !inner.contains(|c| {
+            matches!(
+                c,
+                '`' | '\n' | '\r' | '.' | ';' | '[' | ']' | '/' | '<' | '>' | ':' | '\\'
+            )
+        })
+}
+
+/// Whether `s` can be written as a name in Kotlin source: either a plain
+/// [identifier](is_valid_kotlin_ident) or an
+/// [escaped](is_escaped_kotlin_ident) one.
+///
+/// This is the predicate a *checker* wants — rejecting back-ticked names would
+/// fire on output [`escape_kotlin_ident`] itself produces.
+///
+/// ```
+/// use kotlin_codegen::is_writable_kotlin_ident;
+/// assert!(is_writable_kotlin_ident("myValue"));
+/// assert!(is_writable_kotlin_ident("`object`"));
+/// assert!(!is_writable_kotlin_ident("object"));
+/// ```
+pub fn is_writable_kotlin_ident(s: &str) -> bool {
+    is_valid_kotlin_ident(s) || is_escaped_kotlin_ident(s)
+}
+
 /// Whether `s` is a legal Kotlin package path: one or more
 /// [valid identifiers](is_valid_kotlin_ident) separated by single dots. The
 /// empty string is legal — it is the default (root) package.
