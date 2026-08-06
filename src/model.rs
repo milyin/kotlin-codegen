@@ -352,6 +352,43 @@ impl KtCtorParam {
     }
 }
 
+/// The one superclass a class may construct: `: NativeHandle(initialPtr)`.
+#[derive(Clone, Debug)]
+pub struct KtSuperclass {
+    pub ty: KtType,
+    /// Constructor arguments. `None` renders a bare `: NativeHandle`, which is
+    /// what a subclass with no primary constructor writes — it delegates from
+    /// its secondary constructors instead.
+    pub args: Option<KtCode>,
+}
+
+/// What a class extends and implements.
+///
+/// Kotlin lets a class construct **at most one** superclass and implement any
+/// number of interfaces. Keeping those apart — rather than in one list where
+/// any element may carry constructor arguments — makes `class A : B(x), C(y)`
+/// unrepresentable.
+#[derive(Clone, Debug, Default)]
+pub struct KtSupertypes {
+    pub superclass: Option<KtSuperclass>,
+    /// Implemented interfaces; never constructed.
+    pub interfaces: Vec<KtType>,
+}
+
+impl KtSupertypes {
+    /// Every supertype in render order: the superclass first, then interfaces.
+    pub fn iter(&self) -> impl Iterator<Item = (&KtType, Option<&KtCode>)> {
+        self.superclass
+            .iter()
+            .map(|s| (&s.ty, s.args.as_ref()))
+            .chain(self.interfaces.iter().map(|t| (t, None)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.superclass.is_none() && self.interfaces.is_empty()
+    }
+}
+
 /// A `companion object`.
 ///
 /// Its own type rather than a [`KtClassKind`] variant, because a companion is
@@ -379,8 +416,8 @@ pub struct KtCompanion {
     pub vis: KtVis,
     pub kdoc: Option<String>,
     pub annotations: Vec<String>,
-    /// Supertypes with optional constructor-argument text, as [`KtClass`].
-    pub supertypes: Vec<(KtType, Option<KtCode>)>,
+    /// What the companion extends and implements.
+    pub supertypes: KtSupertypes,
     pub members: Vec<KtDecl>,
 }
 
@@ -408,9 +445,9 @@ impl KtCompanion {
         self.annotations.push(a.into());
         self
     }
-    pub fn supertype(mut self, ty: KtType, ctor_args: Option<&str>) -> Self {
-        self.supertypes
-            .push((ty, ctor_args.map(|s| KtCode::new().line(s.to_string()))));
+    /// Implement an interface.
+    pub fn implements(mut self, ty: KtType) -> Self {
+        self.supertypes.interfaces.push(ty);
         self
     }
     pub fn member(mut self, d: impl Into<KtDecl>) -> Self {
@@ -428,10 +465,8 @@ pub struct KtClass {
     pub vis: KtVis,
     pub annotations: Vec<String>,
     pub kdoc: Option<String>,
-    /// Supertypes with optional constructor-argument text:
-    /// `(NativeHandle, Some("initialPtr"))` → `: NativeHandle(initialPtr)`;
-    /// `(AutoCloseable, None)` → `: AutoCloseable`.
-    pub supertypes: Vec<(KtType, Option<KtCode>)>,
+    /// What the class extends and implements.
+    pub supertypes: KtSupertypes,
     pub members: Vec<KtDecl>,
     pub companion: Option<KtCompanion>,
 }
@@ -444,7 +479,7 @@ impl KtClass {
             vis: KtVis::Default,
             annotations: Vec::new(),
             kdoc: None,
-            supertypes: Vec::new(),
+            supertypes: KtSupertypes::default(),
             members: Vec::new(),
             companion: None,
         }
@@ -563,9 +598,32 @@ impl KtClass {
         }
         self
     }
-    pub fn supertype(mut self, ty: KtType, ctor_args: Option<&str>) -> Self {
-        self.supertypes
-            .push((ty, ctor_args.map(|s| KtCode::new().line(s.to_string()))));
+    /// Set the one superclass this class constructs: `: NativeHandle(args)`.
+    /// `args` of `None` renders a bare `: NativeHandle`.
+    ///
+    /// # Panics
+    ///
+    /// If a superclass is already set. Kotlin permits at most one, so a second
+    /// call is a generator bug — and silently replacing the first would lose a
+    /// supertype the caller meant to keep.
+    pub fn extends(mut self, ty: KtType, args: Option<&str>) -> Self {
+        if let Some(existing) = &self.supertypes.superclass {
+            panic!(
+                "class `{}` already extends `{}`; Kotlin allows only one superclass \
+                 (use `implements` for interfaces)",
+                self.name, existing.ty
+            );
+        }
+        self.supertypes.superclass = Some(KtSuperclass {
+            ty,
+            args: args.map(|s| KtCode::new().line(s.to_string())),
+        });
+        self
+    }
+
+    /// Implement an interface. Any number are allowed.
+    pub fn implements(mut self, ty: KtType) -> Self {
+        self.supertypes.interfaces.push(ty);
         self
     }
     pub fn member(mut self, d: impl Into<KtDecl>) -> Self {

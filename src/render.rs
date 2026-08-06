@@ -89,7 +89,7 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
                     default.collect_imports(sink);
                 }
             }
-            for (_, args) in &c.supertypes {
+            for (_, args) in c.supertypes.iter() {
                 if let Some(args) = args {
                     args.collect_imports(sink);
                 }
@@ -120,7 +120,7 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
 }
 
 fn collect_companion_imports(c: &KtCompanion, sink: &mut Vec<String>) {
-    for (_, args) in &c.supertypes {
+    for (_, args) in c.supertypes.iter() {
         if let Some(args) = args {
             args.collect_imports(sink);
         }
@@ -209,11 +209,8 @@ fn render_ctor_param(p: &KtCtorParam, imports: &mut ImportSet) -> String {
     s
 }
 
-fn render_supertypes(
-    supertypes: &[(KtType, Option<KtCode>)],
-    imports: &mut ImportSet,
-    out: &mut String,
-) {
+/// `: Superclass(args), Interface, …` — the superclass, if any, first.
+fn render_supertypes(supertypes: &KtSupertypes, imports: &mut ImportSet, out: &mut String) {
     if supertypes.is_empty() {
         return;
     }

@@ -102,7 +102,7 @@ fn abstract_class_with_volatile_property_and_supertype() {
     let class = KtClass::class_with(KtClassModifier::Abstract, "NativeHandle")
         .vis(KtVis::Public)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
-        .supertype(KtType::cls("AutoCloseable"), None)
+        .implements(KtType::cls("AutoCloseable"))
         .member(
             KtProperty::var("ptr")
                 .ty(KtType::long())
@@ -134,7 +134,7 @@ fn typed_handle_subclass_with_ctor_args_supertype() {
     let class = KtClass::class_("ZThing")
         .vis(KtVis::Public)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
-        .supertype(KtType::cls("io.test.jni.NativeHandle"), Some("initialPtr"))
+        .extends(KtType::cls("io.test.jni.NativeHandle"), Some("initialPtr"))
         .member(
             KtFun::new("close")
                 .annotation("Synchronized")
@@ -669,10 +669,10 @@ fn every_kt_code_position_contributes_its_raw_imports() {
     let mut cp = KtCtorParam::new("seed", KtType::long());
     cp.default = Some(code("Seed.zero()", "io.example.Seed"));
     let mut cls = KtClass::class_("Holder").vis(KtVis::Public).ctor_param(cp);
-    cls.supertypes.push((
-        KtType::cls("Base"),
-        Some(code("Anchor.of(1)", "io.example.Anchor")),
-    ));
+    cls.supertypes.superclass = Some(KtSuperclass {
+        ty: KtType::cls("Base"),
+        args: Some(code("Anchor.of(1)", "io.example.Anchor")),
+    });
 
     // enum entry args
     let enum_cls = KtClass::enum_("Kind")
@@ -790,7 +790,8 @@ class Holder {
 
 #[test]
 fn anonymous_companion_object_omits_the_name() {
-    let c = KtClass::class_("Holder").companion(KtCompanion::new().member(KtProperty::val("N").initializer("1")));
+    let c = KtClass::class_("Holder")
+        .companion(KtCompanion::new().member(KtProperty::val("N").initializer("1")));
     let src = render::render_one(&c.into(), "io.test");
     assert_eq!(
         body_of(&src),
@@ -802,4 +803,34 @@ class Holder {
 }
 "
     );
+}
+
+#[test]
+fn superclass_renders_before_interfaces() {
+    let c = KtClass::class_("ZThing")
+        .implements(KtType::cls("AutoCloseable"))
+        .extends(KtType::cls("Base"), Some("ptr"))
+        .implements(KtType::cls("Comparable"));
+    let src = render::render_one(&c.into(), "io.test");
+    // Declared interface-first, but Kotlin wants the constructed superclass
+    // leading — the split makes that ordering structural, not the caller's job.
+    assert_eq!(
+        body_of(&src),
+        "class ZThing : Base(ptr), AutoCloseable, Comparable\n"
+    );
+}
+
+#[test]
+fn superclass_without_args_renders_bare() {
+    let c = KtClass::class_("Sub").extends(KtType::cls("Base"), None);
+    let src = render::render_one(&c.into(), "io.test");
+    assert_eq!(body_of(&src), "class Sub : Base\n");
+}
+
+#[test]
+#[should_panic(expected = "Kotlin allows only one superclass")]
+fn a_class_cannot_extend_twice() {
+    let _ = KtClass::class_("X")
+        .extends(KtType::cls("A"), Some("1"))
+        .extends(KtType::cls("B"), Some("2"));
 }
