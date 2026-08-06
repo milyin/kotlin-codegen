@@ -19,6 +19,7 @@ public fun <T : io.example.api.Describable> describeAll(items: List<T>): String 
 package io.example.api
 
 import io.example.api.internal.JNINative
+import io.example.api.internal.RawSink
 import io.example.internal.Guard
 
 /**
@@ -72,6 +73,8 @@ public abstract class NativeHandle(initialPtr: Long) : AutoCloseable {
 
 public interface Describable {
     fun describe(): String
+
+    fun Sample.label(): String
 }
 
 /** Invoked from the native thread for each reply. */
@@ -114,6 +117,10 @@ public open class Session(initialPtr: Long) : NativeHandle(initialPtr), Describa
         return acc
     }
 
+    public override fun Sample.label(): String = "${keyExpr}@${describe()}"
+
+    public fun ByteArray.toSample(): Sample = Sample(describe(), this)
+
     public class Config {
         val describe = "config"
     }
@@ -124,6 +131,12 @@ public open class Session(initialPtr: Long) : NativeHandle(initialPtr), Describa
     }
 }
 
+public fun Sample.summary(): String = "$keyExpr (${payload.size} bytes)"
+
+public fun <R> List<Reply>.mapValues(transform: (sample: Sample) -> R): List<R> = filterIsInstance<Reply.Value>().map { transform(it.sample) }
+
+internal fun ((sample: Sample) -> Unit).asRaw(): RawSink = RawSink { raw -> if (raw is Reply.Value) this(raw.sample) }
+
 public typealias SampleList = List<Sample>
 
 --- kotlin/io/example/api/internal.kt ---
@@ -131,6 +144,10 @@ public typealias SampleList = List<Sample>
 package io.example.api.internal
 
 import io.example.api.Reply
+
+internal fun interface RawSink {
+    fun accept(reply: Reply)
+}
 
 /** One-to-one with the exported Rust symbols. */
 internal object JNINative {

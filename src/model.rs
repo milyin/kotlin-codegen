@@ -148,6 +148,10 @@ pub struct KtFunSig {
     pub kdoc: Option<String>,
     /// Generic type-variable names: `["R"]` → `fun <R> …`.
     pub generics: Vec<String>,
+    /// Extension receiver: `Some(Foo)` → `fun Foo.name(…)`. A separate field
+    /// rather than part of `name`, so `name` stays a plain identifier that can
+    /// be checked as one.
+    pub receiver: Option<KtType>,
     pub params: Vec<KtParam>,
     pub ret: Option<KtType>,
 }
@@ -160,12 +164,18 @@ impl KtFunSig {
             annotations: Vec::new(),
             kdoc: None,
             generics: Vec::new(),
+            receiver: None,
             params: Vec::new(),
             ret: None,
         }
     }
     pub fn vis(mut self, v: KtVis) -> Self {
         self.vis = v;
+        self
+    }
+    /// Make this an extension function on `ty`: `fun <R> Foo<R>.name(…)`.
+    pub fn receiver(mut self, ty: KtType) -> Self {
+        self.receiver = Some(ty);
         self
     }
     pub fn annotation(mut self, a: impl Into<String>) -> Self {
@@ -200,6 +210,7 @@ impl From<KtFunSig> for KtFun {
             annotations: s.annotations,
             kdoc: s.kdoc,
             generics: s.generics,
+            receiver: s.receiver,
             params: s.params,
             ret: s.ret,
             body: KtBody::None,
@@ -826,6 +837,9 @@ pub struct KtFun {
     pub kdoc: Option<String>,
     /// Generic type-variable names: `["R"]` → `fun <R> …`.
     pub generics: Vec<String>,
+    /// Extension receiver: `Some(Foo)` → `fun Foo.name(…)`. See
+    /// [`KtFunSig::receiver`].
+    pub receiver: Option<KtType>,
     pub params: Vec<KtParam>,
     pub ret: Option<KtType>,
     pub body: KtBody,
@@ -840,6 +854,7 @@ impl KtFun {
             annotations: Vec::new(),
             kdoc: None,
             generics: Vec::new(),
+            receiver: None,
             params: Vec::new(),
             ret: None,
             body: KtBody::None,
@@ -848,6 +863,11 @@ impl KtFun {
 
     pub fn vis(mut self, v: KtVis) -> Self {
         self.vis = v;
+        self
+    }
+    /// Make this an extension function on `ty`: `fun <R> Foo<R>.name(…)`.
+    pub fn receiver(mut self, ty: KtType) -> Self {
+        self.receiver = Some(ty);
         self
     }
     /// Add a modifier keyword (`override`, `inline`, `operator`, …).
@@ -903,9 +923,9 @@ impl KtFun {
         self
     }
 
-    /// This function's signature: same name, generics, parameters and return
-    /// type, with the body and modifiers dropped. What a concrete member looks
-    /// like as an interface abstract.
+    /// This function's signature: same name, generics, receiver, parameters and
+    /// return type, with the body and modifiers dropped. What a concrete member
+    /// looks like as an interface abstract.
     pub fn signature(&self) -> KtFunSig {
         KtFunSig {
             name: self.name.clone(),
@@ -913,6 +933,7 @@ impl KtFun {
             annotations: self.annotations.clone(),
             kdoc: self.kdoc.clone(),
             generics: self.generics.clone(),
+            receiver: self.receiver.clone(),
             params: self.params.clone(),
             ret: self.ret.clone(),
         }

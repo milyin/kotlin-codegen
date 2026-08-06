@@ -463,6 +463,42 @@ fn same_package_types_need_no_import() {
 }
 
 #[test]
+fn an_extension_receiver_renders_before_the_name() {
+    // Generics first, then the receiver, then the bare name — and the receiver
+    // goes through the import set like any other type.
+    let f = KtFun::new("asRaw")
+        .generic("R")
+        .receiver(KtType::generic("io.other.Cb", [KtType::var_("R")]))
+        .returns(KtType::cls("io.p.CbRaw"))
+        .expr_body(KtCode::new().line("CbRaw { }"));
+    let src = render::render_one(&f.into(), "io.p");
+    assert!(src.contains("fun <R> Cb<R>.asRaw(): CbRaw"), "{src}");
+    assert!(src.contains("import io.other.Cb"), "{src}");
+}
+
+#[test]
+fn an_extension_functions_name_is_still_a_plain_identifier() {
+    // The point of the field: the receiver is not smuggled into `name`, so the
+    // identifier check sees `asRaw` and passes.
+    let file = KtFile::new("io.p").decl(
+        KtFun::new("asRaw")
+            .receiver(KtType::cls("io.p.Cb"))
+            .expr_body(KtCode::new().line("CbRaw { }")),
+    );
+    assert_eq!(file.validate(), vec![]);
+}
+
+#[test]
+fn signature_keeps_the_extension_receiver() {
+    // `signature()` drops the body and modifiers; losing the receiver too would
+    // silently turn an extension into a member.
+    let f = KtFun::new("asRaw")
+        .receiver(KtType::cls("io.p.Cb"))
+        .body(KtCode::new());
+    assert!(f.signature().receiver.is_some());
+}
+
+#[test]
 fn type_construction_covers_metadata_shapes() {
     let mut imp = ImportSet::new("p");
     // The structured shapes jnigen metadata carries, rendered with imports.
@@ -1181,6 +1217,57 @@ fn functions_with_identical_parameter_types_collide() {
 }
 
 #[test]
+fn extensions_on_different_receivers_are_not_duplicates() {
+    // Kotlin dispatches an extension on its receiver, so these are two
+    // declarations. Keying the overload on the name alone reported them as a
+    // redeclaration.
+    let f = KtFile::new("io.p")
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.p.Cb"))
+                .body(KtCode::new()),
+        )
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.p.Other"))
+                .body(KtCode::new()),
+        );
+    assert_eq!(f.validate(), vec![]);
+}
+
+#[test]
+fn two_extensions_on_the_same_receiver_are_duplicates() {
+    let f = KtFile::new("io.p")
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.p.Cb"))
+                .body(KtCode::new()),
+        )
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.p.Cb"))
+                .body(KtCode::new()),
+        );
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::DuplicateFunction);
+    assert!(diags[0].message.contains("`io.p.Cb.asRaw()`"), "{diags:#?}");
+}
+
+#[test]
+fn an_extension_does_not_collide_with_a_member_of_the_same_name() {
+    // `fun Cb.asRaw()` and `fun asRaw()` are different declarations.
+    let f = KtFile::new("io.p")
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.p.Cb"))
+                .body(KtCode::new()),
+        )
+        .decl(KtFun::new("asRaw").body(KtCode::new()));
+    assert_eq!(f.validate(), vec![]);
+}
+
+#[test]
 fn duplicates_inside_a_class_body_are_found() {
     // Where nearly all generated functions actually live — and where the old
     // top-level-only check never looked.
@@ -1618,4 +1705,78 @@ fn merging_carries_a_banner_override_into_the_merged_file() {
     ])
     .expect("merge");
     assert_eq!(merged[0].banner.as_deref(), Some("// first"));
+}
+
+#[test]
+fn a_function_type_receiver_is_parenthesized() {
+    // `fun (Int) -> String.ext()` parses the `.` against the return type and
+    // does not compile; the receiver needs its own parentheses.
+    let f = KtFun::new("asRaw")
+        .receiver(KtType::lambda(
+            [("value".to_string(), KtType::int())],
+            KtType::string(),
+        ))
+        .body(KtCode::new());
+    let src = render::render_one(&f.into(), "io.p");
+    assert!(
+        src.contains("fun ((value: Int) -> String).asRaw()"),
+        "{src}"
+    );
+}
+
+#[test]
+fn a_nullable_function_type_receiver_is_not_double_parenthesized() {
+    // `KtType::render` already wraps a nullable function type.
+    let f = KtFun::new("asRaw")
+        .receiver(
+            KtType::lambda([("value".to_string(), KtType::int())], KtType::string()).nullable(),
+        )
+        .body(KtCode::new());
+    let src = render::render_one(&f.into(), "io.p");
+    assert!(
+        src.contains("fun ((value: Int) -> String)?.asRaw()"),
+        "{src}"
+    );
+}
+
+#[test]
+fn a_named_receiver_is_rendered_unchanged() {
+    let mut imports = ImportSet::new("io.p");
+    assert_eq!(
+        KtType::cls("io.other.Cb").render_receiver(&mut imports),
+        "Cb"
+    );
+    assert_eq!(
+        KtType::generic("List", [KtType::int()]).render_receiver(&mut imports),
+        "List<Int>"
+    );
+    assert_eq!(
+        KtType::cls("io.other.Cb")
+            .nullable()
+            .render_receiver(&mut imports),
+        "Cb?"
+    );
+}
+
+#[test]
+fn a_duplicate_on_a_function_type_receiver_reads_as_kotlin_syntax() {
+    // The diagnostic parenthesizes the receiver on the same rule the renderer
+    // uses, so what it prints matches what would be emitted.
+    let ext = || {
+        KtFun::new("asRaw")
+            .receiver(KtType::lambda(
+                [("value".to_string(), KtType::int())],
+                KtType::unit(),
+            ))
+            .body(KtCode::new())
+    };
+    let f = KtFile::new("io.p").decl(ext()).decl(ext());
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert!(
+        diags[0]
+            .message
+            .contains("`((value: Int) -> Unit).asRaw()`"),
+        "{diags:#?}"
+    );
 }

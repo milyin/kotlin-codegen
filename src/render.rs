@@ -434,6 +434,8 @@ struct SigView<'a> {
     /// `external` renders ahead of the other modifiers; it lives on the body.
     external: bool,
     generics: &'a [String],
+    /// Extension receiver, rendered as `Recv.` before the name.
+    receiver: Option<&'a KtType>,
     name: &'a str,
     params: &'a [KtParam],
     ret: Option<&'a KtType>,
@@ -448,6 +450,7 @@ impl<'a> From<&'a KtFun> for SigView<'a> {
             modifiers: &f.modifiers,
             external: matches!(f.body, KtBody::External),
             generics: &f.generics,
+            receiver: f.receiver.as_ref(),
             name: &f.name,
             params: &f.params,
             ret: f.ret.as_ref(),
@@ -464,6 +467,7 @@ impl<'a> From<&'a KtFunSig> for SigView<'a> {
             modifiers: &[],
             external: false,
             generics: &f.generics,
+            receiver: f.receiver.as_ref(),
             name: &f.name,
             params: &f.params,
             ret: f.ret.as_ref(),
@@ -493,6 +497,12 @@ fn render_fun_signature(f: &SigView<'_>, level: usize, imports: &mut ImportSet, 
     out.push_str("fun ");
     if !f.generics.is_empty() {
         out.push_str(&format!("<{}> ", f.generics.join(", ")));
+    }
+    if let Some(recv) = f.receiver {
+        // Receiver position, not ordinary type position: a function type needs
+        // parentheses here (see `KtType::render_receiver`).
+        out.push_str(&recv.render_receiver(imports));
+        out.push('.');
     }
     out.push_str(f.name);
     let ps: Vec<String> = f

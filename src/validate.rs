@@ -28,7 +28,7 @@ use super::{
     ident::{is_valid_kotlin_package, is_writable_kotlin_ident},
     model::{
         KtBody, KtClass, KtClassKind, KtClassModifier, KtCompanion, KtCtorParam, KtDecl, KtFile,
-        KtParam,
+        KtFun, KtParam,
     },
     slot::KtPropertyValue,
 };
@@ -304,11 +304,12 @@ impl KtFile {
 /// Keeping types and values apart is what allows `class Foo` and `val Foo` to
 /// coexist, which Kotlin permits and this check used to reject.
 ///
-/// **Limitation.** There is no type resolver here, so parameter types are
-/// compared *as written*: `io.p.Foo` and `Foo` are different keys even when
-/// they name the same type, and `fun <T> f(x: T)` does not collide with
-/// `fun <R> f(x: R)`. The check therefore misses some real duplicates. It is a
-/// net, not a proof — and a net that never catches a fish it shouldn't.
+/// **Limitation.** There is no type resolver here, so a function's parameter
+/// types — and its extension receiver — are compared *as written*: `io.p.Foo`
+/// and `Foo` are different keys even when they name the same type, and
+/// `fun <T> f(x: T)` does not collide with `fun <R> f(x: R)`. The check
+/// therefore misses some real duplicates. It is a net, not a proof — and a net
+/// that never catches a fish it shouldn't.
 fn check_scope<'a>(
     decls: &'a [KtDecl],
     ctor_params: &'a [KtCtorParam],
@@ -318,7 +319,7 @@ fn check_scope<'a>(
 ) {
     let mut types: BTreeSet<&str> = BTreeSet::new();
     let mut values: BTreeSet<&str> = BTreeSet::new();
-    let mut funs: BTreeSet<(&str, String)> = BTreeSet::new();
+    let mut funs: BTreeSet<String> = BTreeSet::new();
     let mut raws: BTreeSet<&str> = BTreeSet::new();
 
     // `val`/`var` constructor parameters are properties of the class, so they
@@ -360,12 +361,12 @@ fn check_scope<'a>(
                 if f.name.is_empty() {
                     continue;
                 }
-                let sig = param_signature(&f.params);
-                if !funs.insert((&f.name, sig.clone())) {
+                let sig = fun_signature(f);
+                if !funs.insert(sig.clone()) {
                     d.push(
                         Check::DuplicateFunction,
                         scope,
-                        format!("duplicate function `{}({sig})`", f.name),
+                        format!("duplicate function `{sig}`"),
                     );
                 }
             }
@@ -391,6 +392,22 @@ fn check_scope<'a>(
                 format!("companion object `{name}` collides with another type of that name"),
             );
         }
+    }
+}
+
+/// A function's overload identity, as it reads in a diagnostic:
+/// `f(Int)`, or `Foo.f(Int)` for an extension function.
+///
+/// The receiver is part of the identity because Kotlin dispatches an extension
+/// on it — `Foo.f()` and `Bar.f()` are two declarations in one package, not a
+/// redeclaration. It is parenthesized on the same rule the renderer uses, so
+/// the diagnostic reads as the syntax it is describing.
+fn fun_signature(f: &KtFun) -> String {
+    let params = param_signature(&f.params);
+    match &f.receiver {
+        Some(r) if r.needs_receiver_parens() => format!("({r}).{}({params})", f.name),
+        Some(r) => format!("{r}.{}({params})", f.name),
+        None => format!("{}({params})", f.name),
     }
 }
 

@@ -96,6 +96,24 @@ fn broken_declarations() -> KtFile {
                 .returns(KtType::long())
                 .body(KtCode::new()),
         )
+        // Extensions are keyed on their receiver, so these two collide while
+        // the same pair on different receivers would not.
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.example.Codec"))
+                .body(KtCode::new()),
+        )
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.example.Codec"))
+                .body(KtCode::new()),
+        )
+        // ...as here: same name, different receiver, no diagnostic.
+        .decl(
+            KtFun::new("asRaw")
+                .receiver(KtType::cls("io.example.Other"))
+                .body(KtCode::new()),
+        )
         // Names that are not legal Kotlin identifiers.
         .decl(
             KtClass::class_("My-Class")
