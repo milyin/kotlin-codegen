@@ -223,6 +223,17 @@ impl ValidationPolicy {
     }
 }
 
+/// A child scope path. The root package is the empty string, so joining
+/// naively would yield a leading `/` and make diagnostics inconsistent between
+/// the root package and every other one.
+fn scope_join(scope: &str, child: &str) -> String {
+    if scope.is_empty() {
+        child.to_string()
+    } else {
+        format!("{scope}/{child}")
+    }
+}
+
 /// Collects diagnostics under the active policy, dropping the ones that are
 /// switched off so no check pays for a report nobody wants.
 pub(crate) struct Diagnostics<'a> {
@@ -389,7 +400,7 @@ fn declare_name<'a>(
 
 /// A class body is its own scope, and so is its companion's.
 fn check_class_scope(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
-    let inner = format!("{scope}/{}", c.name);
+    let inner = scope_join(scope, &c.name);
     check_scope(&c.members, c.ctor_params(), &inner, d);
     if let Some(comp) = &c.companion {
         // Only an explicitly named companion declares a type name in the
@@ -397,7 +408,7 @@ fn check_class_scope(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
         // supplies rather than one the model declares, so treating it as a
         // declaration could fire on a generator that manages the collision
         // itself.
-        let cscope = format!("{inner}/{}", comp.name.as_deref().unwrap_or("Companion"));
+        let cscope = scope_join(&inner, comp.name.as_deref().unwrap_or("Companion"));
         check_scope(&comp.members, &[], &cscope, d);
     }
 }
@@ -415,14 +426,16 @@ fn check_extra_imports(file: &KtFile, d: &mut Diagnostics<'_>) {
         if simple.chars().next().is_some_and(|c| c.is_lowercase()) {
             continue;
         }
-        if let Some(prev) = by_simple.insert(simple, imp.as_str()) {
-            if prev != imp.as_str() {
-                d.push(
-                    Check::ImportCollision,
-                    &file.package,
-                    format!("import simple-name collision: `{prev}` and `{imp}`"),
-                );
-            }
+        // First registration owns the simple name — the same rule `ImportSet`
+        // uses — so with three or more colliding FQNs every diagnostic points
+        // at the one owner rather than at whichever was seen most recently.
+        let owner = *by_simple.entry(simple).or_insert(imp.as_str());
+        if owner != imp.as_str() {
+            d.push(
+                Check::ImportCollision,
+                &file.package,
+                format!("import simple-name collision: `{owner}` and `{imp}`"),
+            );
         }
     }
 }
@@ -462,16 +475,16 @@ fn check_decl_identifiers(decl: &KtDecl, scope: &str, d: &mut Diagnostics<'_>) {
         KtDecl::Class(c) => check_class_identifiers(c, scope, d),
         KtDecl::Fun(f) => {
             check_ident(&f.name, "function", scope, d);
-            let inner = format!("{scope}/{}", f.name);
+            let inner = scope_join(scope, &f.name);
             for p in &f.params {
                 check_ident(&p.name, "parameter", &inner, d);
             }
         }
         KtDecl::FunInterface(i) => {
             check_ident(&i.name, "fun interface", scope, d);
-            let inner = format!("{scope}/{}", i.name);
+            let inner = scope_join(scope, &i.name);
             check_ident(&i.method.name, "function", &inner, d);
-            let method = format!("{inner}/{}", i.method.name);
+            let method = scope_join(&inner, &i.method.name);
             for p in &i.method.params {
                 check_ident(&p.name, "parameter", &method, d);
             }
@@ -485,7 +498,7 @@ fn check_decl_identifiers(decl: &KtDecl, scope: &str, d: &mut Diagnostics<'_>) {
 
 fn check_class_identifiers(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
     check_ident(&c.name, "class", scope, d);
-    let inner = format!("{scope}/{}", c.name);
+    let inner = scope_join(scope, &c.name);
     for p in c.ctor_params() {
         check_ident(&p.name, "constructor parameter", &inner, d);
     }
@@ -499,7 +512,7 @@ fn check_class_identifiers(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
         if let Some(name) = &comp.name {
             check_ident(name, "companion object", &inner, d);
         }
-        let cscope = format!("{inner}/{}", comp.name.as_deref().unwrap_or("Companion"));
+        let cscope = scope_join(&inner, comp.name.as_deref().unwrap_or("Companion"));
         for m in &comp.members {
             check_decl_identifiers(m, &cscope, d);
         }
@@ -590,7 +603,7 @@ fn check_shapes(decls: &[KtDecl], container: Container, scope: &str, d: &mut Dia
 }
 
 fn check_class_shapes(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
-    let inner = format!("{scope}/{}", c.name);
+    let inner = scope_join(scope, &c.name);
     // Every entry of an enum with a primary constructor must call it.
     if let KtClassKind::Enum { ctor, entries } = &c.kind {
         if !ctor.is_empty() {
@@ -610,7 +623,7 @@ fn check_class_shapes(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
     }
     check_shapes(&c.members, Container::of(c), &inner, d);
     if let Some(comp) = &c.companion {
-        let cscope = format!("{inner}/{}", comp.name.as_deref().unwrap_or("Companion"));
+        let cscope = scope_join(&inner, comp.name.as_deref().unwrap_or("Companion"));
         // A companion object is concrete: its members need bodies.
         check_shapes(&comp.members, Container::Concrete, &cscope, d);
     }

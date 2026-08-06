@@ -470,6 +470,25 @@ impl KtSupertypes {
     pub fn is_empty(&self) -> bool {
         self.superclass.is_none() && self.interfaces.is_empty()
     }
+
+    /// # Panics
+    ///
+    /// If a superclass is already set. Kotlin permits at most one, so a second
+    /// call is a generator bug — and silently replacing the first would lose a
+    /// supertype the caller meant to keep.
+    fn set_superclass(&mut self, ty: KtType, args: Option<&str>, what: &str) {
+        if let Some(existing) = &self.superclass {
+            panic!(
+                "{what} already extends `{}`; Kotlin allows only one superclass \
+                 (use `implements` for interfaces)",
+                existing.ty
+            );
+        }
+        self.superclass = Some(KtSuperclass {
+            ty,
+            args: args.map(|s| KtCode::new().line(s.to_string())),
+        });
+    }
 }
 
 /// A `companion object`.
@@ -510,9 +529,20 @@ impl KtCompanion {
         Self::default()
     }
     /// A named `companion object Factory { … }`.
+    ///
+    /// # Panics
+    ///
+    /// On an empty name, which would render as `companion object ` with a
+    /// dangling space. [`KtCompanion::new`] is the anonymous form.
     pub fn named(name: impl Into<String>) -> Self {
+        let name = name.into();
+        assert!(
+            !name.is_empty(),
+            "a companion object's name cannot be empty — use `KtCompanion::new()` \
+             for the anonymous form"
+        );
         Self {
-            name: Some(name.into()),
+            name: Some(name),
             ..Self::default()
         }
     }
@@ -528,6 +558,17 @@ impl KtCompanion {
         self.annotations.push(a.into());
         self
     }
+    /// Set the one superclass this companion extends. Kotlin allows a
+    /// companion object to extend a class, the same as any other object.
+    ///
+    /// # Panics
+    ///
+    /// If a superclass is already set — see [`KtClass::extends`].
+    pub fn extends(mut self, ty: KtType, args: Option<&str>) -> Self {
+        self.supertypes.set_superclass(ty, args, "companion object");
+        self
+    }
+
     /// Implement an interface.
     pub fn implements(mut self, ty: KtType) -> Self {
         self.supertypes.interfaces.push(ty);
@@ -537,6 +578,25 @@ impl KtCompanion {
         self.members.push(d.into());
         self
     }
+}
+
+fn describe_prop(prop: Option<bool>) -> &'static str {
+    match prop {
+        None => "a plain constructor parameter",
+        Some(false) => "a `val`",
+        Some(true) => "a `var`",
+    }
+}
+
+/// Every primary-constructor parameter of a `data class` must be a property.
+fn assert_data_property(p: &KtCtorParam) {
+    assert!(
+        p.prop.is_some(),
+        "every `data class` constructor parameter must be a property, but `{}` is {} — \
+         call `.val()` or `.var()` on it",
+        p.name,
+        describe_prop(p.prop),
+    );
 }
 
 /// A class / object / enum / data / value-class declaration.
@@ -591,11 +651,30 @@ impl KtClass {
     }
     /// A `data class`. Kotlin requires at least one constructor property, so
     /// the first is mandatory here; add more with [`KtClass::ctor_param`].
+    ///
+    /// # Panics
+    ///
+    /// If `first` is not a `val`/`var`. Every primary-constructor parameter of
+    /// a `data class` must be a property — a plain parameter is a compile
+    /// error, not a stylistic choice.
     pub fn data(name: impl Into<String>, first: KtCtorParam) -> Self {
+        assert_data_property(&first);
         Self::new(KtClassKind::Data { ctor: vec![first] }, name)
     }
     /// A `@JvmInline value class` wrapping exactly one property.
+    ///
+    /// # Panics
+    ///
+    /// If `field` is not a `val`. A value class wraps a single *read-only*
+    /// property; `var` and plain parameters are both rejected by Kotlin.
     pub fn value(name: impl Into<String>, field: KtCtorParam) -> Self {
+        assert!(
+            field.prop == Some(false),
+            "`value class` wraps a single read-only property, but `{}` is {} — \
+             call `.val()` on it",
+            field.name,
+            describe_prop(field.prop),
+        );
         Self::new(
             KtClassKind::Value {
                 field: Box::new(field),
@@ -652,6 +731,9 @@ impl KtClass {
     /// [`KtClass::value`]). Both are generator bugs that would otherwise
     /// render as Kotlin that does not compile.
     pub fn ctor_param(mut self, p: KtCtorParam) -> Self {
+        if matches!(self.kind, KtClassKind::Data { .. }) {
+            assert_data_property(&p);
+        }
         match &mut self.kind {
             KtClassKind::Class { ctor, .. }
             | KtClassKind::Data { ctor }
@@ -690,17 +772,8 @@ impl KtClass {
     /// call is a generator bug — and silently replacing the first would lose a
     /// supertype the caller meant to keep.
     pub fn extends(mut self, ty: KtType, args: Option<&str>) -> Self {
-        if let Some(existing) = &self.supertypes.superclass {
-            panic!(
-                "class `{}` already extends `{}`; Kotlin allows only one superclass \
-                 (use `implements` for interfaces)",
-                self.name, existing.ty
-            );
-        }
-        self.supertypes.superclass = Some(KtSuperclass {
-            ty,
-            args: args.map(|s| KtCode::new().line(s.to_string())),
-        });
+        let what = format!("class `{}`", self.name);
+        self.supertypes.set_superclass(ty, args, &what);
         self
     }
 
@@ -782,8 +855,11 @@ impl KtFun {
     /// be combined with one. Use [`KtFun::external`].
     pub fn modifier(mut self, m: impl Into<String>) -> Self {
         let m = m.into();
+        // A modifier string may hold several keywords ("final override"), so
+        // check each word — `"external "` and `"external inline"` would
+        // otherwise render the keyword and reopen the hole this closes.
         assert!(
-            m != "external",
+            !m.split_whitespace().any(|w| w == "external"),
             "`external` is not a modifier here — use `KtFun::external()`, which \
              also rules out giving the function a body"
         );
