@@ -3,11 +3,7 @@
 //! style as the JniGenBuilder config builder. Rendering lives in
 //! [`super::render`]; this module is pure data.
 
-use super::{
-    code::Code,
-    slot::PropertyValue,
-    types::KtType,
-};
+use super::{code::Code, slot::PropertyValue, types::KtType};
 
 /// Visibility modifier. `Public` renders explicitly (matching the existing
 /// generated style); `Default` renders nothing.

@@ -21,9 +21,7 @@ impl PropertyValue {
     pub fn collect_imports(&self, sink: &mut Vec<String>) {
         match self {
             PropertyValue::None => {}
-            PropertyValue::Initializer(c) | PropertyValue::Delegate(c) => {
-                c.collect_imports(sink)
-            }
+            PropertyValue::Initializer(c) | PropertyValue::Delegate(c) => c.collect_imports(sink),
         }
     }
 }

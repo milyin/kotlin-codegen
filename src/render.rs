@@ -218,9 +218,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
         render_kdoc(doc, level, out);
     }
     let mut annotations = c.annotations.clone();
-    if matches!(c.kind, ClassKind::ValueInline)
-        && !annotations.iter().any(|a| a == "JvmInline")
-    {
+    if matches!(c.kind, ClassKind::ValueInline) && !annotations.iter().any(|a| a == "JvmInline") {
         annotations.insert(0, "JvmInline".to_string());
     }
     for a in &annotations {
@@ -450,26 +448,26 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
         out.push_str(&single_line);
     }
     match &f.body {
-    KtBody::None => out.push('\n'),
-    KtBody::Expr(c) => {
-        let rendered = render_code_inline(c);
-        if rendered.lines().count() <= 1 {
-            out.push_str(&format!(" = {rendered}\n"));
-        } else {
-            out.push_str(" =\n");
-            for line in rendered.lines() {
-                indent(level + 1, out);
-                out.push_str(line);
-                out.push('\n');
+        KtBody::None => out.push('\n'),
+        KtBody::Expr(c) => {
+            let rendered = render_code_inline(c);
+            if rendered.lines().count() <= 1 {
+                out.push_str(&format!(" = {rendered}\n"));
+            } else {
+                out.push_str(" =\n");
+                for line in rendered.lines() {
+                    indent(level + 1, out);
+                    out.push_str(line);
+                    out.push('\n');
+                }
             }
         }
-    }
-    KtBody::Block(c) => {
-        out.push_str(" {\n");
-        c.render(level + 1, out);
-        indent(level, out);
-        out.push_str("}\n");
-    }
+        KtBody::Block(c) => {
+            out.push_str(" {\n");
+            c.render(level + 1, out);
+            indent(level, out);
+            out.push_str("}\n");
+        }
     }
 }
 
