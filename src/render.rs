@@ -78,7 +78,7 @@ fn render_code_inline(c: &KtCode) -> String {
     s.trim_end().to_string()
 }
 
-/// Gather the imports a declaration's **expression slots** reference.
+/// Gather the imports referenced by raw `KtCode` values within a declaration.
 fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
     match d {
         KtDecl::Class(c) => {
