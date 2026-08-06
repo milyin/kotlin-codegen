@@ -84,7 +84,7 @@ fn render_code_inline(c: &KtCode) -> String {
 fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
     match d {
         KtDecl::Class(c) => {
-            for p in &c.ctor_params {
+            for p in c.ctor_params() {
                 if let Some(default) = &p.default {
                     default.collect_imports(sink);
                 }
@@ -94,11 +94,9 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
                     args.collect_imports(sink);
                 }
             }
-            if let KtClassKind::Enum(entries) = &c.kind {
-                for e in entries {
-                    if let Some(args) = &e.args {
-                        args.collect_imports(sink);
-                    }
+            for e in c.kind.entries() {
+                if let Some(args) = &e.args {
+                    args.collect_imports(sink);
                 }
             }
             for m in &c.members {
@@ -179,21 +177,6 @@ fn render_decl(d: &KtDecl, level: usize, imports: &mut ImportSet, out: &mut Stri
     }
 }
 
-fn class_keyword(kind: &KtClassKind) -> &'static str {
-    match kind {
-        KtClassKind::Plain => "class",
-        KtClassKind::Abstract => "abstract class",
-        KtClassKind::Data => "data class",
-        KtClassKind::Enum(_) => "enum class",
-        KtClassKind::ValueInline => "value class",
-        KtClassKind::Object => "object",
-        KtClassKind::Companion => "companion object",
-        KtClassKind::Interface => "interface",
-        KtClassKind::SealedInterface => "sealed interface",
-        KtClassKind::DataObject => "data object",
-    }
-}
-
 fn render_ctor_param(p: &KtCtorParam, imports: &mut ImportSet) -> String {
     let mut s = String::new();
     for a in &p.annotations {
@@ -220,7 +203,8 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
         render_kdoc(doc, level, out);
     }
     let mut annotations = c.annotations.clone();
-    if matches!(c.kind, KtClassKind::ValueInline) && !annotations.iter().any(|a| a == "JvmInline") {
+    if matches!(c.kind, KtClassKind::Value { .. }) && !annotations.iter().any(|a| a == "JvmInline")
+    {
         annotations.insert(0, "JvmInline".to_string());
     }
     for a in &annotations {
@@ -230,7 +214,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
 
     indent(level, out);
     out.push_str(c.vis.prefix());
-    out.push_str(class_keyword(&c.kind));
+    out.push_str(c.kind.keyword());
     // A companion object is normally anonymous (`companion object { … }`,
     // implicitly named `Companion`). Kotlin also allows naming it
     // (`companion object Factory { … }`) — which an emitter needs when the
@@ -240,9 +224,9 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
         out.push(' ');
         out.push_str(&c.name);
     }
-    if !c.ctor_params.is_empty() {
-        let ps: Vec<String> = c
-            .ctor_params
+    let ctor_params = c.ctor_params();
+    if !ctor_params.is_empty() {
+        let ps: Vec<String> = ctor_params
             .iter()
             .map(|p| render_ctor_param(p, imports))
             .collect();
@@ -263,18 +247,15 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
         out.push_str(&format!(" : {}", sts.join(", ")));
     }
 
-    let entries = match &c.kind {
-        KtClassKind::Enum(entries) => Some(entries),
-        _ => None,
-    };
-    let has_body = entries.is_some() || !c.members.is_empty() || c.companion.is_some();
+    let entries = c.kind.entries();
+    let has_body = !entries.is_empty() || !c.members.is_empty() || c.companion.is_some();
     if !has_body {
         out.push('\n');
         return;
     }
     out.push_str(" {\n");
 
-    if let Some(entries) = entries {
+    if !entries.is_empty() {
         for (i, e) in entries.iter().enumerate() {
             indent(level + 1, out);
             out.push_str(&e.name);

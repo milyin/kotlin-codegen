@@ -172,21 +172,49 @@ impl KtFunInterface {
     }
 }
 
-/// The kind of class-like declaration.
+/// The modifier a `class` carries, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KtClassModifier {
+    Abstract,
+    Open,
+    Sealed,
+}
+
+/// The kind of class-like declaration, carrying whatever that kind — and only
+/// that kind — can hold.
+///
+/// Primary-constructor parameters live here rather than on [`KtClass`] so the
+/// shapes Kotlin rejects cannot be built at all: an `object` has no field to
+/// put them in, a `value class` holds exactly one, and a `data class` is
+/// constructed with at least one.
 #[derive(Clone, Debug)]
 pub enum KtClassKind {
-    Plain,
-    Abstract,
-    Data,
-    /// Enum class with its entries.
-    Enum(Vec<KtEnumEntry>),
-    /// `@JvmInline value class` (the annotation is added by the renderer).
-    ValueInline,
+    /// `class` / `abstract class` / `open class` / `sealed class`.
+    Class {
+        modifier: Option<KtClassModifier>,
+        ctor: Vec<KtCtorParam>,
+    },
+    /// `data class` — Kotlin requires at least one constructor property, which
+    /// [`KtClass::data`] takes.
+    Data {
+        ctor: Vec<KtCtorParam>,
+    },
+    /// `@JvmInline value class` (the annotation is added by the renderer) —
+    /// exactly one property.
+    Value {
+        field: Box<KtCtorParam>,
+    },
+    /// `enum class` with its entries and an optional primary constructor the
+    /// entries pass arguments to.
+    Enum {
+        ctor: Vec<KtCtorParam>,
+        entries: Vec<KtEnumEntry>,
+    },
     Object,
     /// `companion object` (only valid as [`KtClass::companion`]).
     Companion,
     /// A plain `interface` — members with no body render as abstract
-    /// signatures; no ctor params.
+    /// signatures.
     Interface,
     /// A `sealed interface` — an exhaustive set of alternatives whose
     /// implementations are nested inside it as [`Self::Data`] classes and
@@ -195,6 +223,59 @@ pub enum KtClassKind {
     /// A `data object` — the singleton counterpart of a `data class`, for an
     /// alternative that carries no payload.
     DataObject,
+}
+
+impl KtClassKind {
+    /// The primary-constructor parameters this kind carries — empty for the
+    /// kinds that have no primary constructor.
+    pub fn ctor_params(&self) -> &[KtCtorParam] {
+        match self {
+            KtClassKind::Class { ctor, .. }
+            | KtClassKind::Data { ctor }
+            | KtClassKind::Enum { ctor, .. } => ctor,
+            KtClassKind::Value { field } => std::slice::from_ref(field),
+            KtClassKind::Object
+            | KtClassKind::Companion
+            | KtClassKind::Interface
+            | KtClassKind::SealedInterface
+            | KtClassKind::DataObject => &[],
+        }
+    }
+
+    /// The entries of an `enum class`; empty for every other kind.
+    pub fn entries(&self) -> &[KtEnumEntry] {
+        match self {
+            KtClassKind::Enum { entries, .. } => entries,
+            _ => &[],
+        }
+    }
+
+    /// The Kotlin keyword(s) introducing this kind.
+    pub(crate) fn keyword(&self) -> &'static str {
+        match self {
+            KtClassKind::Class { modifier: None, .. } => "class",
+            KtClassKind::Class {
+                modifier: Some(KtClassModifier::Abstract),
+                ..
+            } => "abstract class",
+            KtClassKind::Class {
+                modifier: Some(KtClassModifier::Open),
+                ..
+            } => "open class",
+            KtClassKind::Class {
+                modifier: Some(KtClassModifier::Sealed),
+                ..
+            } => "sealed class",
+            KtClassKind::Data { .. } => "data class",
+            KtClassKind::Enum { .. } => "enum class",
+            KtClassKind::Value { .. } => "value class",
+            KtClassKind::Object => "object",
+            KtClassKind::Companion => "companion object",
+            KtClassKind::Interface => "interface",
+            KtClassKind::SealedInterface => "sealed interface",
+            KtClassKind::DataObject => "data object",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -278,12 +359,12 @@ impl KtCtorParam {
 /// A class / object / enum / data / value-class declaration.
 #[derive(Clone, Debug)]
 pub struct KtClass {
+    /// The kind, carrying this kind's primary constructor and enum entries.
     pub kind: KtClassKind,
     pub name: String,
     pub vis: KtVis,
     pub annotations: Vec<String>,
     pub kdoc: Option<String>,
-    pub ctor_params: Vec<KtCtorParam>,
     /// Supertypes with optional constructor-argument text:
     /// `(NativeHandle, Some("initialPtr"))` → `: NativeHandle(initialPtr)`;
     /// `(AutoCloseable, None)` → `: AutoCloseable`.
@@ -300,17 +381,76 @@ impl KtClass {
             vis: KtVis::Default,
             annotations: Vec::new(),
             kdoc: None,
-            ctor_params: Vec::new(),
             supertypes: Vec::new(),
             members: Vec::new(),
             companion: None,
         }
     }
+
+    /// A plain `class` with no primary-constructor parameters yet — add them
+    /// with [`KtClass::ctor_param`].
+    pub fn class_(name: impl Into<String>) -> Self {
+        Self::new(
+            KtClassKind::Class {
+                modifier: None,
+                ctor: Vec::new(),
+            },
+            name,
+        )
+    }
+    /// A `class` carrying `abstract` / `open` / `sealed`.
+    pub fn class_with(modifier: KtClassModifier, name: impl Into<String>) -> Self {
+        Self::new(
+            KtClassKind::Class {
+                modifier: Some(modifier),
+                ctor: Vec::new(),
+            },
+            name,
+        )
+    }
+    /// A `data class`. Kotlin requires at least one constructor property, so
+    /// the first is mandatory here; add more with [`KtClass::ctor_param`].
+    pub fn data(name: impl Into<String>, first: KtCtorParam) -> Self {
+        Self::new(KtClassKind::Data { ctor: vec![first] }, name)
+    }
+    /// A `@JvmInline value class` wrapping exactly one property.
+    pub fn value(name: impl Into<String>, field: KtCtorParam) -> Self {
+        Self::new(
+            KtClassKind::Value {
+                field: Box::new(field),
+            },
+            name,
+        )
+    }
+    /// An `enum class` with no entries yet — add them with [`KtClass::entry`].
+    pub fn enum_(name: impl Into<String>) -> Self {
+        Self::new(
+            KtClassKind::Enum {
+                ctor: Vec::new(),
+                entries: Vec::new(),
+            },
+            name,
+        )
+    }
     pub fn object_(name: impl Into<String>) -> Self {
         Self::new(KtClassKind::Object, name)
     }
+    pub fn data_object(name: impl Into<String>) -> Self {
+        Self::new(KtClassKind::DataObject, name)
+    }
+    pub fn interface_(name: impl Into<String>) -> Self {
+        Self::new(KtClassKind::Interface, name)
+    }
+    pub fn sealed_interface(name: impl Into<String>) -> Self {
+        Self::new(KtClassKind::SealedInterface, name)
+    }
     pub fn companion_object() -> Self {
         Self::new(KtClassKind::Companion, "")
+    }
+
+    /// The primary-constructor parameters, whichever kind holds them.
+    pub fn ctor_params(&self) -> &[KtCtorParam] {
+        self.kind.ctor_params()
     }
 
     pub fn vis(mut self, v: KtVis) -> Self {
@@ -325,8 +465,43 @@ impl KtClass {
         self.kdoc = Some(d.into());
         self
     }
+    /// Append a primary-constructor parameter.
+    ///
+    /// # Panics
+    ///
+    /// If this kind has no primary constructor (`object`, `data object`,
+    /// `interface`, `sealed interface`, `companion object`) or holds a fixed
+    /// number of parameters (`value class` — pass its one property to
+    /// [`KtClass::value`]). Both are generator bugs that would otherwise
+    /// render as Kotlin that does not compile.
     pub fn ctor_param(mut self, p: KtCtorParam) -> Self {
-        self.ctor_params.push(p);
+        match &mut self.kind {
+            KtClassKind::Class { ctor, .. }
+            | KtClassKind::Data { ctor }
+            | KtClassKind::Enum { ctor, .. } => ctor.push(p),
+            other => panic!(
+                "`{}` has no primary constructor to add parameter `{}` to",
+                other.keyword(),
+                p.name
+            ),
+        }
+        self
+    }
+
+    /// Append an entry to an `enum class`.
+    ///
+    /// # Panics
+    ///
+    /// If this kind is not [`KtClassKind::Enum`].
+    pub fn entry(mut self, e: KtEnumEntry) -> Self {
+        match &mut self.kind {
+            KtClassKind::Enum { entries, .. } => entries.push(e),
+            other => panic!(
+                "`{}` is not an enum class; cannot add entry `{}`",
+                other.keyword(),
+                e.name
+            ),
+        }
         self
     }
     pub fn supertype(mut self, ty: KtType, ctor_args: Option<&str>) -> Self {

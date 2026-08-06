@@ -38,31 +38,27 @@ fn body_of(src: &str) -> &str {
 
 #[test]
 fn enum_class_with_from_int_companion() {
-    let class = KtClass::new(
-        KtClassKind::Enum(vec![
-            KtEnumEntry::with_args("RED", "0"),
-            KtEnumEntry::with_args("GREEN", "5"),
-            KtEnumEntry::with_args("BLUE", "6"),
-        ]),
-        "Color",
-    )
-    .vis(KtVis::Public)
-    .kdoc("JVM-side surface for the native Rust `Color` enum.")
-    .ctor_param(
-        KtCtorParam::new("value", KtType::int())
-            .val()
-            .vis(KtVis::Public),
-    )
-    .companion(
-        KtClass::companion_object().vis(KtVis::Public).member(
-            KtFun::new("fromInt")
-                .vis(KtVis::Public)
-                .annotation("JvmStatic")
-                .param(KtParam::new("value", KtType::int()))
-                .returns(KtType::cls("Color"))
-                .expr_body(KtCode::new().line("entries.first { it.value == value }")),
-        ),
-    );
+    let class = KtClass::enum_("Color")
+        .entry(KtEnumEntry::with_args("RED", "0"))
+        .entry(KtEnumEntry::with_args("GREEN", "5"))
+        .entry(KtEnumEntry::with_args("BLUE", "6"))
+        .vis(KtVis::Public)
+        .kdoc("JVM-side surface for the native Rust `Color` enum.")
+        .ctor_param(
+            KtCtorParam::new("value", KtType::int())
+                .val()
+                .vis(KtVis::Public),
+        )
+        .companion(
+            KtClass::companion_object().vis(KtVis::Public).member(
+                KtFun::new("fromInt")
+                    .vis(KtVis::Public)
+                    .annotation("JvmStatic")
+                    .param(KtParam::new("value", KtType::int()))
+                    .returns(KtType::cls("Color"))
+                    .expr_body(KtCode::new().line("entries.first { it.value == value }")),
+            ),
+        );
     let src = render::render_one(&class.into(), "io.test.jni");
     assert_eq!(
         body_of(&src),
@@ -84,13 +80,13 @@ public enum class Color(public val value: Int) {
 
 #[test]
 fn jvm_inline_value_class() {
-    let class = KtClass::new(KtClassKind::ValueInline, "ZenohId")
-        .vis(KtVis::Public)
-        .ctor_param(
-            KtCtorParam::new("bytes", KtType::byte_array())
-                .val()
-                .vis(KtVis::Public),
-        );
+    let class = KtClass::value(
+        "ZenohId",
+        KtCtorParam::new("bytes", KtType::byte_array())
+            .val()
+            .vis(KtVis::Public),
+    )
+    .vis(KtVis::Public);
     let src = render::render_one(&class.into(), "io.test.jni");
     assert_eq!(
         body_of(&src),
@@ -103,7 +99,7 @@ public value class ZenohId(public val bytes: ByteArray)
 
 #[test]
 fn abstract_class_with_volatile_property_and_supertype() {
-    let class = KtClass::new(KtClassKind::Abstract, "NativeHandle")
+    let class = KtClass::class_with(KtClassModifier::Abstract, "NativeHandle")
         .vis(KtVis::Public)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
         .supertype(KtType::cls("AutoCloseable"), None)
@@ -135,7 +131,7 @@ public abstract class NativeHandle(initialPtr: Long) : AutoCloseable {
 
 #[test]
 fn typed_handle_subclass_with_ctor_args_supertype() {
-    let class = KtClass::new(KtClassKind::Plain, "ZThing")
+    let class = KtClass::class_("ZThing")
         .vis(KtVis::Public)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
         .supertype(KtType::cls("io.test.jni.NativeHandle"), Some("initialPtr"))
@@ -531,16 +527,16 @@ fn display_renders_types_verbatim() {
 
 #[test]
 fn merge_files_groups_by_package_and_rejects_duplicates() {
-    let a = KtFile::new("io.p").decl(KtClass::new(KtClassKind::Plain, "A").vis(KtVis::Public));
+    let a = KtFile::new("io.p").decl(KtClass::class_("A").vis(KtVis::Public));
     let b = KtFile::new("io.p").decl(KtFun::new("f").body(KtCode::new()));
-    let c = KtFile::new("io.q").decl(KtClass::new(KtClassKind::Plain, "C"));
+    let c = KtFile::new("io.q").decl(KtClass::class_("C"));
     let merged = merge_files(vec![a, b, c]).expect("merge");
     assert_eq!(merged.len(), 2);
     assert_eq!(merged[0].package, "io.p");
     assert_eq!(merged[0].decls.len(), 2);
 
-    let d1 = KtFile::new("io.p").decl(KtClass::new(KtClassKind::Plain, "A"));
-    let d2 = KtFile::new("io.p").decl(KtClass::new(KtClassKind::Plain, "A"));
+    let d1 = KtFile::new("io.p").decl(KtClass::class_("A"));
+    let d2 = KtFile::new("io.p").decl(KtClass::class_("A"));
     assert!(merge_files(vec![d1, d2]).is_err());
 }
 
@@ -623,7 +619,7 @@ fn write_files_replaces_marked_root_and_preserves_it_on_staging_failure() {
 
 #[test]
 fn multiline_kdoc() {
-    let c = KtClass::new(KtClassKind::Plain, "X").kdoc("First line.\n\nSecond paragraph.");
+    let c = KtClass::class_("X").kdoc("First line.\n\nSecond paragraph.");
     let src = render::render_one(&c.into(), "p");
     assert!(
         src.contains("/**\n * First line.\n *\n * Second paragraph.\n */\nclass X"),
@@ -672,20 +668,19 @@ fn every_kt_code_position_contributes_its_raw_imports() {
     // ctor param default + supertype ctor args
     let mut cp = KtCtorParam::new("seed", KtType::long());
     cp.default = Some(code("Seed.zero()", "io.example.Seed"));
-    let mut cls = KtClass::new(KtClassKind::Plain, "Holder")
-        .vis(KtVis::Public)
-        .ctor_param(cp);
+    let mut cls = KtClass::class_("Holder").vis(KtVis::Public).ctor_param(cp);
     cls.supertypes.push((
         KtType::cls("Base"),
         Some(code("Anchor.of(1)", "io.example.Anchor")),
     ));
 
     // enum entry args
-    let entries = vec![KtEnumEntry {
-        name: "FIRST".into(),
-        args: Some(code("Weight.one()", "io.example.Weight")),
-    }];
-    let enum_cls = KtClass::new(KtClassKind::Enum(entries), "Kind").vis(KtVis::Public);
+    let enum_cls = KtClass::enum_("Kind")
+        .entry(KtEnumEntry {
+            name: "FIRST".into(),
+            args: Some(code("Weight.one()", "io.example.Weight")),
+        })
+        .vis(KtVis::Public);
 
     let src = KtFile::new("io.test")
         .decl(f)
@@ -706,4 +701,69 @@ fn every_kt_code_position_contributes_its_raw_imports() {
             "missing `import {fqn}` — that slot's raw imports were dropped\n{src}"
         );
     }
+}
+
+#[test]
+fn class_modifiers_render() {
+    for (modifier, keyword) in [
+        (KtClassModifier::Abstract, "abstract class"),
+        (KtClassModifier::Open, "open class"),
+        (KtClassModifier::Sealed, "sealed class"),
+    ] {
+        let c = KtClass::class_with(modifier, "X");
+        let src = render::render_one(&c.into(), "io.test");
+        assert_eq!(body_of(&src), format!("{keyword} X\n"));
+    }
+}
+
+#[test]
+fn value_class_holds_exactly_one_property() {
+    // The single field is a constructor argument, so neither zero nor two are
+    // expressible; `ctor_params()` always yields exactly it.
+    let c = KtClass::value("Id", KtCtorParam::new("bytes", KtType::byte_array()).val());
+    assert_eq!(c.ctor_params().len(), 1);
+    assert_eq!(c.ctor_params()[0].name, "bytes");
+}
+
+#[test]
+fn data_class_always_has_at_least_one_property() {
+    let c = KtClass::data("P", KtCtorParam::new("x", KtType::int()).val())
+        .ctor_param(KtCtorParam::new("y", KtType::int()).val());
+    assert_eq!(c.ctor_params().len(), 2);
+}
+
+#[test]
+#[should_panic(expected = "has no primary constructor")]
+fn object_cannot_take_ctor_params() {
+    let _ = KtClass::object_("Obj").ctor_param(KtCtorParam::new("x", KtType::int()));
+}
+
+#[test]
+#[should_panic(expected = "has no primary constructor")]
+fn interface_cannot_take_ctor_params() {
+    let _ = KtClass::interface_("I").ctor_param(KtCtorParam::new("x", KtType::int()));
+}
+
+#[test]
+#[should_panic(expected = "is not an enum class")]
+fn non_enum_cannot_take_entries() {
+    let _ = KtClass::class_("C").entry(KtEnumEntry::new("A"));
+}
+
+#[test]
+fn enum_with_primary_constructor_renders_entry_args() {
+    let c = KtClass::enum_("Kind")
+        .ctor_param(KtCtorParam::new("code", KtType::int()).val())
+        .entry(KtEnumEntry::with_args("A", "1"))
+        .entry(KtEnumEntry::with_args("B", "2"));
+    let src = render::render_one(&c.into(), "io.test");
+    assert_eq!(
+        body_of(&src),
+        "\
+enum class Kind(val code: Int) {
+    A(1),
+    B(2);
+}
+"
+    );
 }

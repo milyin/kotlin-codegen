@@ -73,8 +73,8 @@ pub enum KtClassKind {
              entries: Vec<KtEnumEntry> },
     Object,                                    // no constructor field at all
     DataObject,
-    Interface       { type_params: Vec<String> },
-    SealedInterface { type_params: Vec<String> },
+    Interface,
+    SealedInterface,
 }
 ```
 
