@@ -4,9 +4,9 @@
 //! assembled.
 
 use super::{
-    code::Code,
+    code::KtCode,
     model::*,
-    slot::PropertyValue,
+    slot::KtPropertyValue,
     types::{ImportSet, KtType},
 };
 
@@ -71,8 +71,8 @@ impl KtFile {
     }
 }
 
-/// Render a `Code` value to a trimmed single-line string.
-fn render_code_inline(c: &Code) -> String {
+/// Render a `KtCode` value to a trimmed single-line string.
+fn render_code_inline(c: &KtCode) -> String {
     let mut s = String::new();
     c.render(0, &mut s);
     s.trim_end().to_string()
@@ -92,7 +92,7 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
                     args.collect_imports(sink);
                 }
             }
-            if let ClassKind::Enum(entries) = &c.kind {
+            if let KtClassKind::Enum(entries) = &c.kind {
                 for e in entries {
                     if let Some(args) = &e.args {
                         args.collect_imports(sink);
@@ -177,18 +177,18 @@ fn render_decl(d: &KtDecl, level: usize, imports: &mut ImportSet, out: &mut Stri
     }
 }
 
-fn class_keyword(kind: &ClassKind) -> &'static str {
+fn class_keyword(kind: &KtClassKind) -> &'static str {
     match kind {
-        ClassKind::Plain => "class",
-        ClassKind::Abstract => "abstract class",
-        ClassKind::Data => "data class",
-        ClassKind::Enum(_) => "enum class",
-        ClassKind::ValueInline => "value class",
-        ClassKind::Object => "object",
-        ClassKind::Companion => "companion object",
-        ClassKind::Interface => "interface",
-        ClassKind::SealedInterface => "sealed interface",
-        ClassKind::DataObject => "data object",
+        KtClassKind::Plain => "class",
+        KtClassKind::Abstract => "abstract class",
+        KtClassKind::Data => "data class",
+        KtClassKind::Enum(_) => "enum class",
+        KtClassKind::ValueInline => "value class",
+        KtClassKind::Object => "object",
+        KtClassKind::Companion => "companion object",
+        KtClassKind::Interface => "interface",
+        KtClassKind::SealedInterface => "sealed interface",
+        KtClassKind::DataObject => "data object",
     }
 }
 
@@ -218,7 +218,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
         render_kdoc(doc, level, out);
     }
     let mut annotations = c.annotations.clone();
-    if matches!(c.kind, ClassKind::ValueInline) && !annotations.iter().any(|a| a == "JvmInline") {
+    if matches!(c.kind, KtClassKind::ValueInline) && !annotations.iter().any(|a| a == "JvmInline") {
         annotations.insert(0, "JvmInline".to_string());
     }
     for a in &annotations {
@@ -234,7 +234,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
     // (`companion object Factory { … }`) — which an emitter needs when the
     // implicit `Companion` would collide with a sibling declaration. An
     // empty name keeps the anonymous form.
-    if !matches!(c.kind, ClassKind::Companion) || !c.name.is_empty() {
+    if !matches!(c.kind, KtClassKind::Companion) || !c.name.is_empty() {
         out.push(' ');
         out.push_str(&c.name);
     }
@@ -262,7 +262,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
     }
 
     let entries = match &c.kind {
-        ClassKind::Enum(entries) => Some(entries),
+        KtClassKind::Enum(entries) => Some(entries),
         _ => None,
     };
     let has_body = entries.is_some() || !c.members.is_empty() || c.companion.is_some();
@@ -512,11 +512,11 @@ fn render_property(p: &KtProperty, level: usize, imports: &mut ImportSet, out: &
         out.push_str(&format!(": {}", ty.render(imports)));
     }
     match &p.value {
-        PropertyValue::None => {}
-        PropertyValue::Delegate(d) => {
+        KtPropertyValue::None => {}
+        KtPropertyValue::Delegate(d) => {
             out.push_str(&format!(" by {}", render_code_inline(d)));
         }
-        PropertyValue::Initializer(i) => {
+        KtPropertyValue::Initializer(i) => {
             out.push_str(&format!(" = {}", render_code_inline(i)));
         }
     }

@@ -1,4 +1,4 @@
-//! [`Code`] — an indentation-aware builder for raw statement/expression
+//! [`KtCode`] — an indentation-aware builder for raw statement/expression
 //! bodies. Declarations are modeled ([`super::model`]); their *bodies* are
 //! raw Kotlin text structured through this builder, so nesting and
 //! indentation are correct by construction without modeling every statement.
@@ -11,7 +11,7 @@ enum Item {
     /// A line broken across multiple lines **at render time** (when its
     /// rendered level is known) if it exceeds the width budget — one call
     /// argument / lambda parameter per line, same layout as
-    /// [`Code::raw_reindent_wrapped`].
+    /// [`KtCode::raw_reindent_wrapped`].
     Wrapped(String),
     /// `opener` + indented children + `closer` (`}` / `})` / `} finally {`-style
     /// continuations are expressed as sibling blocks). An **empty** opener or
@@ -19,7 +19,7 @@ enum Item {
     /// block *continuations* (the `finally` half of a `try/finally`) attach.
     Block {
         opener: String,
-        children: Code,
+        children: KtCode,
         closer: String,
     },
 }
@@ -27,14 +27,14 @@ enum Item {
 /// A sequence of raw lines and nested blocks plus the imports its text
 /// references. Rendered with 4-space indentation per nesting level.
 #[derive(Clone, Debug, Default)]
-pub struct Code {
+pub struct KtCode {
     items: Vec<Item>,
     /// FQNs referenced only inside this raw text (forwarded to the file's
     /// `ImportSet` at render time).
     imports: Vec<String>,
 }
 
-impl Code {
+impl KtCode {
     pub fn new() -> Self {
         Self::default()
     }
@@ -68,7 +68,7 @@ impl Code {
 
     /// Append `try { body } finally { fin }`. `opener_prefix` glues a binding
     /// onto the `try` (e.g. `"val __ret = "`).
-    pub fn try_finally(self, opener_prefix: impl Into<String>, body: Code, fin: Code) -> Self {
+    pub fn try_finally(self, opener_prefix: impl Into<String>, body: KtCode, fin: KtCode) -> Self {
         self.blk_with(
             format!("{}try {{", opener_prefix.into()),
             "} finally {",
@@ -79,7 +79,7 @@ impl Code {
 
     /// Append a nested block: `opener` at the current level, children one
     /// level deeper, then `}`.
-    pub fn blk(self, opener: impl Into<String>, f: impl FnOnce(Code) -> Code) -> Self {
+    pub fn blk(self, opener: impl Into<String>, f: impl FnOnce(KtCode) -> KtCode) -> Self {
         self.blk_with(opener, "}", f)
     }
 
@@ -88,18 +88,18 @@ impl Code {
         mut self,
         opener: impl Into<String>,
         closer: impl Into<String>,
-        f: impl FnOnce(Code) -> Code,
+        f: impl FnOnce(KtCode) -> KtCode,
     ) -> Self {
         self.items.push(Item::Block {
             opener: opener.into(),
-            children: f(Code::new()),
+            children: f(KtCode::new()),
             closer: closer.into(),
         });
         self
     }
 
-    /// Append another `Code`'s items (same level) and imports.
-    pub fn push(mut self, other: Code) -> Self {
+    /// Append another `KtCode`'s items (same level) and imports.
+    pub fn push(mut self, other: KtCode) -> Self {
         self.items.extend(other.items);
         self.imports.extend(other.imports);
         self
@@ -132,7 +132,7 @@ impl Code {
     }
 
     fn reindent_inner(text: &str, wrap: bool) -> Self {
-        let mut out = Code::new();
+        let mut out = KtCode::new();
         let mut level: usize = 0;
         for raw in text.lines() {
             let line = raw.trim();
@@ -189,7 +189,7 @@ impl Code {
                     // Break against the budget at the now-known level; the
                     // produced lines carry their absolute indentation, so the
                     // temp renders at level 0.
-                    let mut tmp = Code::new();
+                    let mut tmp = KtCode::new();
                     wrap_line(l, level, &mut tmp);
                     tmp.render(0, out);
                 }
@@ -285,8 +285,8 @@ fn brace_profile(line: &str) -> (usize, i64) {
 const MAX_LINE_WIDTH: usize = super::render::MAX_SIGNATURE_WIDTH;
 
 /// Push `text` as a `Line` carrying `level` 4-space indents (the same absolute
-/// indentation [`Code::reindent_inner`] bakes in for non-wrapped lines).
-fn push_line(out: &mut Code, level: usize, text: &str) {
+/// indentation [`KtCode::reindent_inner`] bakes in for non-wrapped lines).
+fn push_line(out: &mut KtCode, level: usize, text: &str) {
     let mut s = String::with_capacity(level * 4 + text.len());
     for _ in 0..level {
         s.push_str("    ");
@@ -511,7 +511,7 @@ fn find_break(line: &str) -> Option<Construct> {
 /// Emit `line` at `level`, breaking it one argument/parameter per line when it
 /// exceeds the width budget. Recurses into the broken-out parts so nested calls
 /// and the inline callback lambda are formatted too.
-fn wrap_line(line: &str, level: usize, out: &mut Code) {
+fn wrap_line(line: &str, level: usize, out: &mut KtCode) {
     if fits(line, level) {
         push_line(out, level, line);
         return;
