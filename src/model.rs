@@ -719,16 +719,23 @@ impl KtClass {
     }
 }
 
-/// A function body.
+/// A function body — or the reason there isn't one.
 #[derive(Clone, Debug, Default)]
 pub enum KtBody {
-    /// No body (`external` / `abstract` declarations).
+    /// No body because the function is abstract. Whether that is legal is
+    /// *positional* — an `interface` member needs no keyword, an abstract
+    /// class member does — which no type here can capture, so this one stays
+    /// a validated case rather than a guaranteed one.
     #[default]
     None,
     /// Single-expression body: `= <expr>`.
     Expr(KtCode),
     /// Block body: `{ … }`.
     Block(KtCode),
+    /// `external fun f()` — implemented natively, so no body *by definition*.
+    /// Being a body variant rather than a modifier keyword is what makes
+    /// `external fun f() { … }` unrepresentable.
+    External,
 }
 
 /// A function declaration (top-level or member).
@@ -767,8 +774,20 @@ impl KtFun {
         self.vis = v;
         self
     }
+    /// Add a modifier keyword (`override`, `inline`, `operator`, …).
+    ///
+    /// # Panics
+    ///
+    /// On `"external"` — it is a body kind, not a modifier, so that it cannot
+    /// be combined with one. Use [`KtFun::external`].
     pub fn modifier(mut self, m: impl Into<String>) -> Self {
-        self.modifiers.push(m.into());
+        let m = m.into();
+        assert!(
+            m != "external",
+            "`external` is not a modifier here — use `KtFun::external()`, which \
+             also rules out giving the function a body"
+        );
+        self.modifiers.push(m);
         self
     }
     pub fn annotation(mut self, a: impl Into<String>) -> Self {
@@ -797,6 +816,11 @@ impl KtFun {
     }
     pub fn expr_body(mut self, c: KtCode) -> Self {
         self.body = KtBody::Expr(c);
+        self
+    }
+    /// `external fun f()` — natively implemented, and so bodiless.
+    pub fn external(mut self) -> Self {
+        self.body = KtBody::External;
         self
     }
 

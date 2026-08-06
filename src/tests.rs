@@ -147,7 +147,7 @@ fn typed_handle_subclass_with_ctor_args_supertype() {
             KtCompanion::new().member(
                 KtFun::new("freePtr")
                     .annotation("JvmStatic")
-                    .modifier("external")
+                    .external()
                     .param(KtParam::new("ptr", KtType::long())),
             ),
         );
@@ -181,13 +181,13 @@ fn object_with_external_funs() {
         .vis(KtVis::Internal)
         .member(
             KtFun::new("zThingNew")
-                .modifier("external")
+                .external()
                 .param(KtParam::new("errorSink", KtType::any()))
                 .returns(KtType::long()),
         )
         .member(
             KtFun::new("zThingFree")
-                .modifier("external")
+                .external()
                 .param(KtParam::new("ptr", KtType::long())),
         );
     let src = render::render_one(&obj.into(), "io.test.jni");
@@ -890,4 +890,40 @@ fn signature_of_a_concrete_function_drops_body_and_modifiers() {
     let back: KtFun = sig.into();
     assert!(back.modifiers.is_empty());
     assert!(matches!(back.body, KtBody::None));
+}
+
+#[test]
+fn external_is_a_body_kind_not_a_modifier() {
+    let f = KtFun::new("nativeCall")
+        .vis(KtVis::Internal)
+        .modifier("inline")
+        .param(KtParam::new("ptr", KtType::long()))
+        .returns(KtType::boolean())
+        .external();
+    let src = render::render_one(&f.into(), "io.test");
+    // `external` leads the modifier list and the function has no body.
+    assert_eq!(
+        body_of(&src),
+        "internal external inline fun nativeCall(ptr: Long): Boolean\n"
+    );
+}
+
+#[test]
+fn external_and_a_body_are_mutually_exclusive() {
+    // Both live in the one `body` field, so setting either clears the other —
+    // `external fun f() { … }` has nowhere to exist.
+    let f = KtFun::new("f")
+        .external()
+        .body(KtCode::new().line("work()"));
+    assert!(matches!(f.body, KtBody::Block(_)));
+    let g = KtFun::new("g")
+        .body(KtCode::new().line("work()"))
+        .external();
+    assert!(matches!(g.body, KtBody::External));
+}
+
+#[test]
+#[should_panic(expected = "`external` is not a modifier here")]
+fn external_cannot_be_passed_as_a_modifier_string() {
+    let _ = KtFun::new("f").modifier("external");
 }

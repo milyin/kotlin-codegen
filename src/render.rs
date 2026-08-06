@@ -133,7 +133,7 @@ fn collect_companion_imports(c: &KtCompanion, sink: &mut Vec<String>) {
 fn collect_fun_imports(f: &KtFun, sink: &mut Vec<String>) {
     match &f.body {
         KtBody::Expr(c) | KtBody::Block(c) => c.collect_imports(sink),
-        KtBody::None => {}
+        KtBody::None | KtBody::External => {}
     }
     collect_param_imports(&f.params, sink);
 }
@@ -425,6 +425,8 @@ struct SigView<'a> {
     annotations: &'a [String],
     vis: KtVis,
     modifiers: &'a [String],
+    /// `external` renders ahead of the other modifiers; it lives on the body.
+    external: bool,
     generics: &'a [String],
     name: &'a str,
     params: &'a [KtParam],
@@ -438,6 +440,7 @@ impl<'a> From<&'a KtFun> for SigView<'a> {
             annotations: &f.annotations,
             vis: f.vis,
             modifiers: &f.modifiers,
+            external: matches!(f.body, KtBody::External),
             generics: &f.generics,
             name: &f.name,
             params: &f.params,
@@ -453,6 +456,7 @@ impl<'a> From<&'a KtFunSig> for SigView<'a> {
             annotations: &f.annotations,
             vis: f.vis,
             modifiers: &[],
+            external: false,
             generics: &f.generics,
             name: &f.name,
             params: &f.params,
@@ -473,6 +477,9 @@ fn render_fun_signature(f: &SigView<'_>, level: usize, imports: &mut ImportSet, 
     }
     indent(level, out);
     out.push_str(f.vis.prefix());
+    if f.external {
+        out.push_str("external ");
+    }
     for m in f.modifiers {
         out.push_str(m);
         out.push(' ');
@@ -538,7 +545,7 @@ fn render_fun_sig(f: &KtFunSig, level: usize, imports: &mut ImportSet, out: &mut
 fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String) {
     render_fun_signature(&f.into(), level, imports, out);
     match &f.body {
-        KtBody::None => out.push('\n'),
+        KtBody::None | KtBody::External => out.push('\n'),
         KtBody::Expr(c) => {
             let rendered = render_code_inline(c);
             if rendered.lines().count() <= 1 {
