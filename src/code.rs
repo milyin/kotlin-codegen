@@ -122,9 +122,9 @@ impl Code {
     }
 
     /// Like [`Self::raw_reindent`], but additionally breaks any line that would
-    /// exceed [`super::render::MAX_SIGNATURE_WIDTH`] across multiple lines,
+    /// exceed the renderer's maximum signature width across multiple lines,
     /// one call argument (or lambda parameter) per line — the body-side analogue
-    /// of the width-aware *signature* layout in [`super::render`]. The brace
+    /// of the width-aware signature layout in the renderer. The brace
     /// delta that drives nesting is still computed from the original (un-broken)
     /// line, so the wrapping never disturbs the surrounding block structure.
     pub fn raw_reindent_wrapped(text: &str) -> Self {

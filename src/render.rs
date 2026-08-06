@@ -4,8 +4,9 @@
 //! assembled.
 
 use super::{
+    code::Code,
     model::*,
-    slot::{AnnotationSlot, PropertyValue, StaticAnnotationText},
+    slot::PropertyValue,
     types::{ImportSet, KtType},
 };
 
@@ -70,18 +71,14 @@ impl KtFile {
     }
 }
 
+/// Render a `Code` value to a trimmed single-line string.
+fn render_code_inline(c: &Code) -> String {
+    let mut s = String::new();
+    c.render(0, &mut s);
+    s.trim_end().to_string()
+}
+
 /// Gather the imports a declaration's **expression slots** reference.
-///
-/// Every position that can hold an `ExprSlot` has to be visited, not only the
-/// bodies. A `Legacy(Code)` renders raw text, and `Code::import` is the *only*
-/// place its FQNs are recorded — so a `KtParam::default` holding
-/// `Code::new().line("Factory.make()").import("io.example.Factory")` renders
-/// `Factory.make()` and, if this walk skips it, never emits the import. The
-/// `Ast` arm answers from its own tree, so both arms are covered by asking the
-/// slot rather than by inspecting it here.
-///
-/// The walk therefore mirrors the slot table in [`super::slot`] exactly: miss a
-/// row and that position silently loses its imports.
 fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
     match d {
         KtDecl::Class(c) => {
@@ -110,8 +107,6 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
             }
         }
         KtDecl::Fun(f) => collect_fun_imports(f, sink),
-        // A `fun interface`'s method is a whole `KtFun` — its parameters can
-        // carry defaults like any other.
         KtDecl::FunInterface(i) => collect_fun_imports(&i.method, sink),
         KtDecl::Property(p) => {
             p.value.collect_imports(sink);
@@ -126,8 +121,7 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
 
 fn collect_fun_imports(f: &KtFun, sink: &mut Vec<String>) {
     match &f.body {
-        KtBody::Expr(c) => c.collect_imports(sink),
-        KtBody::Block(c) => c.collect_imports(sink),
+        KtBody::Expr(c) | KtBody::Block(c) => c.collect_imports(sink),
         KtBody::None => {}
     }
     for p in &f.params {
@@ -201,7 +195,7 @@ fn class_keyword(kind: &ClassKind) -> &'static str {
 fn render_ctor_param(p: &KtCtorParam, imports: &mut ImportSet) -> String {
     let mut s = String::new();
     for a in &p.annotations {
-        s.push_str(&format!("@{} ", a.render(imports)));
+        s.push_str(&format!("@{a} "));
     }
     s.push_str(p.vis.prefix());
     if p.overrides {
@@ -214,7 +208,7 @@ fn render_ctor_param(p: &KtCtorParam, imports: &mut ImportSet) -> String {
     }
     s.push_str(&format!("{}: {}", p.name, p.ty.render(imports)));
     if let Some(d) = &p.default {
-        s.push_str(&format!(" = {}", d.render_inline(imports)));
+        s.push_str(&format!(" = {}", render_code_inline(d)));
     }
     s
 }
@@ -225,16 +219,13 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
     }
     let mut annotations = c.annotations.clone();
     if matches!(c.kind, ClassKind::ValueInline)
-        && !annotations.iter().any(|a| a.renders_as("JvmInline"))
+        && !annotations.iter().any(|a| a == "JvmInline")
     {
-        annotations.insert(
-            0,
-            AnnotationSlot::Legacy(StaticAnnotationText::__from_literal("JvmInline")),
-        );
+        annotations.insert(0, "JvmInline".to_string());
     }
     for a in &annotations {
         indent(level, out);
-        out.push_str(&format!("@{}\n", a.render(imports)));
+        out.push_str(&format!("@{a}\n"));
     }
 
     indent(level, out);
@@ -264,7 +255,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
             .map(|(ty, args)| {
                 let t = ty.render(imports);
                 match args {
-                    Some(a) => format!("{t}({})", a.render_args(imports)),
+                    Some(a) => format!("{t}({})", render_code_inline(a)),
                     None => t,
                 }
             })
@@ -288,7 +279,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
             indent(level + 1, out);
             out.push_str(&e.name);
             if let Some(args) = &e.args {
-                out.push_str(&format!("({})", args.render_args(imports)));
+                out.push_str(&format!("({})", render_code_inline(args)));
             }
             out.push_str(if i + 1 == entries.len() { ";\n" } else { ",\n" });
         }
@@ -327,7 +318,7 @@ fn render_signature_param(p: &KtParam, imports: &mut ImportSet, level: usize) ->
     let default = p
         .default
         .as_ref()
-        .map(|d| format!(" = {}", d.render_inline(imports)))
+        .map(|d| format!(" = {}", render_code_inline(d)))
         .unwrap_or_default();
     // Column where the type begins on the parameter line.
     let type_col = level * 4 + name_prefix.len();
@@ -400,7 +391,7 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
     }
     for a in &f.annotations {
         indent(level, out);
-        out.push_str(&format!("@{}\n", a.render(imports)));
+        out.push_str(&format!("@{a}\n"));
     }
     indent(level, out);
     out.push_str(f.vis.prefix());
@@ -419,7 +410,7 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
         .map(|p| {
             let mut s = format!("{}: {}", p.name, p.ty.render(imports));
             if let Some(d) = &p.default {
-                s.push_str(&format!(" = {}", d.render_inline(imports)));
+                s.push_str(&format!(" = {}", render_code_inline(d)));
             }
             s
         })
@@ -459,27 +450,26 @@ fn render_fun(f: &KtFun, level: usize, imports: &mut ImportSet, out: &mut String
         out.push_str(&single_line);
     }
     match &f.body {
-        KtBody::None => out.push('\n'),
-        KtBody::Expr(slot) => {
-            // Single-line expression renders inline; multi-line after `=`.
-            let rendered = slot.render_inline(imports);
-            if rendered.lines().count() <= 1 {
-                out.push_str(&format!(" = {rendered}\n"));
-            } else {
-                out.push_str(" =\n");
-                for line in rendered.lines() {
-                    indent(level + 1, out);
-                    out.push_str(line);
-                    out.push('\n');
-                }
+    KtBody::None => out.push('\n'),
+    KtBody::Expr(c) => {
+        let rendered = render_code_inline(c);
+        if rendered.lines().count() <= 1 {
+            out.push_str(&format!(" = {rendered}\n"));
+        } else {
+            out.push_str(" =\n");
+            for line in rendered.lines() {
+                indent(level + 1, out);
+                out.push_str(line);
+                out.push('\n');
             }
         }
-        KtBody::Block(slot) => {
-            out.push_str(" {\n");
-            slot.render_lines(imports).render(level + 1, out);
-            indent(level, out);
-            out.push_str("}\n");
-        }
+    }
+    KtBody::Block(c) => {
+        out.push_str(" {\n");
+        c.render(level + 1, out);
+        indent(level, out);
+        out.push_str("}\n");
+    }
     }
 }
 
@@ -511,7 +501,7 @@ fn render_property(p: &KtProperty, level: usize, imports: &mut ImportSet, out: &
     }
     indent(level, out);
     for a in &p.annotations {
-        out.push_str(&format!("@{} ", a.render(imports)));
+        out.push_str(&format!("@{a} "));
     }
     out.push_str(p.vis.prefix());
     for m in &p.modifiers {
@@ -523,21 +513,18 @@ fn render_property(p: &KtProperty, level: usize, imports: &mut ImportSet, out: &
     if let Some(ty) = &p.ty {
         out.push_str(&format!(": {}", ty.render(imports)));
     }
-    // No `debug_assert` here any more: `PropertyValue` is a sum, so
-    // "delegate and initializer are mutually exclusive" is a property of the
-    // type rather than a runtime check that only fires in debug builds.
     match &p.value {
         PropertyValue::None => {}
         PropertyValue::Delegate(d) => {
-            out.push_str(&format!(" by {}", d.render_inline(imports)));
+            out.push_str(&format!(" by {}", render_code_inline(d)));
         }
         PropertyValue::Initializer(i) => {
-            out.push_str(&format!(" = {}", i.render_inline(imports)));
+            out.push_str(&format!(" = {}", render_code_inline(i)));
         }
     }
     out.push('\n');
     if let Some(acc) = &p.accessors {
-        acc.render_lines(imports).render(level + 1, out);
+        acc.render(level + 1, out);
     }
 }
 
