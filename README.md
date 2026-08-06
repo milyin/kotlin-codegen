@@ -6,11 +6,49 @@ Declarations (files, classes, functions, properties, parameters, types,
 annotations) are typed model values (`KtFile`, `KtClass`, `KtFun`, `KtType`,
 …); imports and formatting derive from the model automatically via
 `ImportSet`. Statement **bodies** stay raw Kotlin text, structured through the
-indentation-aware `Code` builder rather than modeled as a full expression AST.
+indentation-aware `KtCode` builder rather than modeled as a full expression AST.
 
 You build a `KtFile` out of typed pieces, and the renderer produces
 formatted, import-complete Kotlin source text plus a file-writer that lays
 the result out on disk.
+
+## Catching mistakes before `kotlinc` does
+
+A *program* builds the model, so the mistakes are program mistakes: a name
+derived from a Rust field that happens to be `object`, two generated classes
+that mangle to the same name, a branch that built an `object` where it meant a
+`data class`. Without a check, those first surface when the Kotlin compiler
+runs — often in a different build, against a generated file that gives no hint
+about what produced it.
+
+Two things address that.
+
+**Bad shapes are mostly unbuildable.** The kinds carry their own data, so an
+`object` has nowhere to put constructor parameters, a `value class` holds
+exactly one property, a `data class` cannot have zero, a `companion object`
+cannot be a top-level declaration, a class cannot construct two superclasses,
+a `fun interface` method cannot have a body, and `external` cannot be combined
+with one.
+
+**What is left is validated.** `KtFile::validate()` walks the file, every class
+body and every companion body and reports what the model can prove is wrong:
+names that are not legal Kotlin identifiers, redeclarations (per scope, with
+Kotlin's separate type / value / function namespaces, so real overloads pass),
+and the shapes the types could not rule out. `merge_files` and `write_files`
+run it and refuse to write.
+
+It is deliberately **not** a Kotlin compiler: no type resolution, no parsing of
+body text, and no check that could fire on correct output. `ValidationPolicy`
+sets any check to error, warning or off — `ValidationPolicy::warn_all()` is the
+way to adopt validation in a generator that already produces output.
+
+## Kotlin identifiers
+
+Generated names come from somewhere else — a Rust field, a C symbol, a JSON
+key — and some are never legal Kotlin. `is_valid_kotlin_ident`,
+`mangle_kotlin_ident` (`my-name` → `my_name`, `object` → `object_`) and
+`escape_kotlin_ident` (`` `object` ``, keeping the name instead of changing it)
+are available for that, along with their package-path equivalents.
 
 ## Why
 
@@ -24,7 +62,7 @@ This crate will be supported as long as `prebindgen-jni` is alive.
 ## Status
 
 Early, dependency-free, and intentionally minimal. No macros, no derive, no
-external crates — just a plain declaration model and a renderer.
+external crates — just a plain declaration model, a renderer, and a validator.
 
 ## License
 
