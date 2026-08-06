@@ -1025,3 +1025,85 @@ fn write_files_refuses_to_write_an_invalid_file() {
     assert!(!root.exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn invalid_identifiers_are_reported_with_their_location() {
+    let f = KtFile::new("io.p").decl(
+        KtClass::class_("My-Class")
+            .ctor_param(KtCtorParam::new("2fast", KtType::int()))
+            .member(KtFun::new("object").param(KtParam::new("in", KtType::int())))
+            .companion(KtCompanion::named("val").member(KtProperty::val("ok").initializer("1"))),
+    );
+    let diags = f.validate();
+    let by_scope: Vec<(String, String)> = diags
+        .iter()
+        .map(|d| (d.scope.clone(), d.message.clone()))
+        .collect();
+    assert_eq!(diags.len(), 5, "{by_scope:#?}");
+    assert!(diags.iter().all(|d| d.check == Check::InvalidIdentifier));
+    // The scope path locates each one without needing source positions.
+    assert!(by_scope.contains(&(
+        "io.p".to_string(),
+        "class name `My-Class` is not a valid Kotlin identifier".to_string()
+    )));
+    assert!(by_scope.contains(&(
+        "io.p/My-Class".to_string(),
+        "constructor parameter name `2fast` is not a valid Kotlin identifier".to_string()
+    )));
+    assert!(by_scope.contains(&(
+        "io.p/My-Class/object".to_string(),
+        "parameter name `in` is not a valid Kotlin identifier".to_string()
+    )));
+}
+
+#[test]
+fn an_invalid_package_is_reported() {
+    assert!(KtFile::new("io..jni")
+        .validate()
+        .iter()
+        .any(|d| d.check == Check::InvalidPackage));
+    assert!(KtFile::new("io.object")
+        .validate()
+        .iter()
+        .any(|d| d.check == Check::InvalidPackage));
+    // The default (root) package is legal.
+    assert!(KtFile::new("").validate().is_empty());
+}
+
+#[test]
+fn backticked_names_are_accepted() {
+    // `escape_kotlin_ident` produces these, so rejecting them would fire on
+    // output this crate itself recommends.
+    let f = KtFile::new("io.p")
+        .decl(KtClass::class_(escape_kotlin_ident("object")))
+        .decl(KtFun::new(escape_kotlin_ident("my name")).body(KtCode::new()));
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn free_form_generic_parameters_are_not_checked() {
+    // `out R` and `T : Comparable<T>` are parameter *declarations*, not plain
+    // identifiers — checking them would be a false positive.
+    let f = KtFile::new("io.p")
+        .decl(
+            KtFunInterface::new("Handler", KtFunSig::new("run"))
+                .type_param("out R")
+                .type_param("in T"),
+        )
+        .decl(
+            KtFun::new("pick")
+                .generic("T : Comparable<T>")
+                .body(KtCode::new()),
+        );
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn a_raw_blocks_name_is_an_identity_not_an_identifier() {
+    // It is never rendered, so it need not be a legal Kotlin name.
+    let f = KtFile::new("io.p").decl(KtDecl::Raw {
+        name: "__hoisted::singleton#1".to_string(),
+        code: KtCode::new().line("internal val x = 1"),
+    });
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}

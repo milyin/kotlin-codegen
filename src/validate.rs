@@ -24,7 +24,10 @@
 
 use std::collections::BTreeMap;
 
-use super::model::{KtDecl, KtFile};
+use super::{
+    ident::{is_valid_kotlin_package, is_writable_kotlin_ident},
+    model::{KtClass, KtDecl, KtFile},
+};
 
 /// Which check produced a [`Diagnostic`].
 ///
@@ -33,6 +36,10 @@ use super::model::{KtDecl, KtFile};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Check {
+    /// A declared name is not something Kotlin can write.
+    InvalidIdentifier,
+    /// A file's package is not a legal Kotlin package path.
+    InvalidPackage,
     /// Two top-level declarations in one package share a name.
     DuplicateDeclaration,
     /// Two distinct FQNs referenced from raw text share a simple name, so the
@@ -44,6 +51,8 @@ impl Check {
     /// The stable, greppable name of this check.
     pub fn name(self) -> &'static str {
         match self {
+            Check::InvalidIdentifier => "invalid-identifier",
+            Check::InvalidPackage => "invalid-package",
             Check::DuplicateDeclaration => "duplicate-declaration",
             Check::ImportCollision => "import-collision",
         }
@@ -191,6 +200,7 @@ impl KtFile {
     /// [`KtFile::validate`] with per-check severities.
     pub fn validate_with(&self, policy: &ValidationPolicy) -> Vec<Diagnostic> {
         let mut d = Diagnostics::new(policy);
+        check_identifiers(self, &mut d);
         check_top_level_names(self, &mut d);
         check_extra_imports(self, &mut d);
         d.finish()
@@ -243,6 +253,85 @@ fn check_extra_imports(file: &KtFile, d: &mut Diagnostics<'_>) {
                     format!("import simple-name collision: `{prev}` and `{imp}`"),
                 );
             }
+        }
+    }
+}
+
+/// Every name the model will write out is a legal Kotlin identifier.
+///
+/// Deliberately *not* checked, because they are free-form fragments rather than
+/// plain identifiers and checking them would produce false positives: generic
+/// parameter lists (`out R`, `T : Comparable<T>`), annotations, modifier
+/// keywords, and a `Raw` block's name — that last one is a merge identity, not
+/// something rendered.
+fn check_identifiers(file: &KtFile, d: &mut Diagnostics<'_>) {
+    if !is_valid_kotlin_package(&file.package) {
+        d.push(
+            Check::InvalidPackage,
+            &file.package,
+            format!("`{}` is not a valid Kotlin package path", file.package),
+        );
+    }
+    for decl in &file.decls {
+        check_decl_identifiers(decl, &file.package, d);
+    }
+}
+
+fn check_ident(name: &str, what: &str, scope: &str, d: &mut Diagnostics<'_>) {
+    if !is_writable_kotlin_ident(name) {
+        d.push(
+            Check::InvalidIdentifier,
+            scope,
+            format!("{what} name `{name}` is not a valid Kotlin identifier"),
+        );
+    }
+}
+
+fn check_decl_identifiers(decl: &KtDecl, scope: &str, d: &mut Diagnostics<'_>) {
+    match decl {
+        KtDecl::Class(c) => check_class_identifiers(c, scope, d),
+        KtDecl::Fun(f) => {
+            check_ident(&f.name, "function", scope, d);
+            let inner = format!("{scope}/{}", f.name);
+            for p in &f.params {
+                check_ident(&p.name, "parameter", &inner, d);
+            }
+        }
+        KtDecl::FunInterface(i) => {
+            check_ident(&i.name, "fun interface", scope, d);
+            let inner = format!("{scope}/{}", i.name);
+            check_ident(&i.method.name, "function", &inner, d);
+            let method = format!("{inner}/{}", i.method.name);
+            for p in &i.method.params {
+                check_ident(&p.name, "parameter", &method, d);
+            }
+        }
+        KtDecl::Property(p) => check_ident(&p.name, "property", scope, d),
+        KtDecl::TypeAlias { name, .. } => check_ident(name, "type alias", scope, d),
+        // A `Raw` block's name is its merge identity, never rendered.
+        KtDecl::Raw { .. } => {}
+    }
+}
+
+fn check_class_identifiers(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
+    check_ident(&c.name, "class", scope, d);
+    let inner = format!("{scope}/{}", c.name);
+    for p in c.ctor_params() {
+        check_ident(&p.name, "constructor parameter", &inner, d);
+    }
+    for e in c.kind.entries() {
+        check_ident(&e.name, "enum entry", &inner, d);
+    }
+    for m in &c.members {
+        check_decl_identifiers(m, &inner, d);
+    }
+    if let Some(comp) = &c.companion {
+        if let Some(name) = &comp.name {
+            check_ident(name, "companion object", &inner, d);
+        }
+        let cscope = format!("{inner}/{}", comp.name.as_deref().unwrap_or("Companion"));
+        for m in &comp.members {
+            check_decl_identifiers(m, &cscope, d);
         }
     }
 }

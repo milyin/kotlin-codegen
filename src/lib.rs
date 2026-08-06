@@ -28,8 +28,9 @@ pub use file::{
     WriteKotlinError,
 };
 pub use ident::{
-    escape_kotlin_ident, is_kotlin_hard_keyword, is_valid_kotlin_ident, is_valid_kotlin_package,
-    mangle_kotlin_ident, mangle_kotlin_package, KOTLIN_HARD_KEYWORDS,
+    escape_kotlin_ident, is_escaped_kotlin_ident, is_kotlin_hard_keyword, is_valid_kotlin_ident,
+    is_valid_kotlin_package, is_writable_kotlin_ident, mangle_kotlin_ident, mangle_kotlin_package,
+    KOTLIN_HARD_KEYWORDS,
 };
 pub use model::{
     KtBody, KtClass, KtClassKind, KtClassModifier, KtCompanion, KtCtorParam, KtDecl, KtEnumEntry,
