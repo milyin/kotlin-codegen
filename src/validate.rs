@@ -28,7 +28,7 @@ use super::{
     ident::{is_valid_kotlin_package, is_writable_kotlin_ident},
     model::{
         KtBody, KtClass, KtClassKind, KtClassModifier, KtCompanion, KtCtorParam, KtDecl, KtFile,
-        KtParam,
+        KtFun, KtParam,
     },
     slot::KtPropertyValue,
 };
@@ -318,7 +318,7 @@ fn check_scope<'a>(
 ) {
     let mut types: BTreeSet<&str> = BTreeSet::new();
     let mut values: BTreeSet<&str> = BTreeSet::new();
-    let mut funs: BTreeSet<(&str, String)> = BTreeSet::new();
+    let mut funs: BTreeSet<String> = BTreeSet::new();
     let mut raws: BTreeSet<&str> = BTreeSet::new();
 
     // `val`/`var` constructor parameters are properties of the class, so they
@@ -360,12 +360,12 @@ fn check_scope<'a>(
                 if f.name.is_empty() {
                     continue;
                 }
-                let sig = param_signature(&f.params);
-                if !funs.insert((&f.name, sig.clone())) {
+                let sig = fun_signature(f);
+                if !funs.insert(sig.clone()) {
                     d.push(
                         Check::DuplicateFunction,
                         scope,
-                        format!("duplicate function `{}({sig})`", f.name),
+                        format!("duplicate function `{sig}`"),
                     );
                 }
             }
@@ -396,6 +396,20 @@ fn check_scope<'a>(
 
 /// A function's parameter types as written, which is the only signature the
 /// model can offer — see the note on [`check_scope`].
+/// A function's overload identity, as it reads in a diagnostic:
+/// `f(Int)`, or `Foo.f(Int)` for an extension function.
+///
+/// The receiver is part of the identity because Kotlin dispatches an extension
+/// on it — `Foo.f()` and `Bar.f()` are two declarations in one package, not a
+/// redeclaration.
+fn fun_signature(f: &KtFun) -> String {
+    let params = param_signature(&f.params);
+    match &f.receiver {
+        Some(r) => format!("{r}.{}({params})", f.name),
+        None => format!("{}({params})", f.name),
+    }
+}
+
 fn param_signature(params: &[KtParam]) -> String {
     params
         .iter()
