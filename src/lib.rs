@@ -17,12 +17,16 @@ mod model;
 mod render;
 mod slot;
 mod types;
+mod validate;
 
 #[cfg(test)]
 mod tests;
 
 pub use code::KtCode;
-pub use file::{merge_files, merged_file_path, write_files, WriteKotlinError};
+pub use file::{
+    merge_files, merge_files_with, merged_file_path, write_files, write_files_with,
+    WriteKotlinError,
+};
 pub use ident::{
     escape_kotlin_ident, is_kotlin_hard_keyword, is_valid_kotlin_ident, is_valid_kotlin_package,
     mangle_kotlin_ident, mangle_kotlin_package, KOTLIN_HARD_KEYWORDS,
@@ -35,3 +39,4 @@ pub use model::{
 pub use render::KOTLIN_BANNER;
 pub use slot::KtPropertyValue;
 pub use types::{ImportSet, KtType};
+pub use validate::{Check, Diagnostic, Severity, ValidationPolicy};

@@ -943,3 +943,85 @@ fn banner_and_path_helper_are_reachable_from_the_crate_root() {
     // The default banner is what an un-overridden file actually renders.
     assert!(f.render().starts_with(kotlin_codegen::KOTLIN_BANNER));
 }
+
+#[test]
+fn validation_reports_every_problem_not_just_the_first() {
+    // Three distinct duplicates. Stopping at the first would mean three
+    // build-fix-rebuild cycles to clear them.
+    let f = KtFile::new("io.p")
+        .decl(KtClass::class_("A"))
+        .decl(KtClass::class_("A"))
+        .decl(KtClass::class_("B"))
+        .decl(KtClass::class_("B"))
+        .decl(KtProperty::val("c").initializer("1"))
+        .decl(KtProperty::val("c").initializer("2"));
+    let diags = f.validate();
+    assert_eq!(diags.len(), 3, "{diags:#?}");
+    assert!(diags.iter().all(|d| d.check == Check::DuplicateDeclaration));
+    assert!(diags.iter().all(|d| d.severity == Severity::Error));
+    assert!(diags.iter().all(|d| d.scope == "io.p"));
+}
+
+#[test]
+fn a_check_can_be_downgraded_or_switched_off() {
+    let f = KtFile::new("io.p")
+        .decl(KtClass::class_("A"))
+        .decl(KtClass::class_("A"));
+
+    let warned = f.validate_with(&ValidationPolicy::new().warn(Check::DuplicateDeclaration));
+    assert_eq!(warned.len(), 1);
+    assert_eq!(warned[0].severity, Severity::Warning);
+
+    let off = f.validate_with(&ValidationPolicy::new().allow(Check::DuplicateDeclaration));
+    assert!(off.is_empty());
+}
+
+#[test]
+fn a_warning_does_not_stop_merging_but_is_returned() {
+    let policy = ValidationPolicy::new().warn(Check::DuplicateDeclaration);
+    let frags = vec![
+        KtFile::new("io.p").decl(KtClass::class_("A")),
+        KtFile::new("io.p").decl(KtClass::class_("A")),
+    ];
+    let (merged, warnings) = merge_files_with(frags, &policy).expect("warnings do not stop merge");
+    assert_eq!(merged.len(), 1);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].severity, Severity::Warning);
+
+    // The same input at default severity is an error.
+    let frags = vec![
+        KtFile::new("io.p").decl(KtClass::class_("A")),
+        KtFile::new("io.p").decl(KtClass::class_("A")),
+    ];
+    assert!(merge_files(frags).is_err());
+}
+
+#[test]
+fn validation_error_message_lists_each_diagnostic() {
+    let frags = vec![
+        KtFile::new("io.p").decl(KtClass::class_("A")),
+        KtFile::new("io.p").decl(KtClass::class_("A")),
+        KtFile::new("io.p").decl(KtClass::class_("B")),
+        KtFile::new("io.p").decl(KtClass::class_("B")),
+    ];
+    let err = merge_files(frags).expect_err("duplicates");
+    let text = err.to_string();
+    assert!(text.contains("2 Kotlin validation error(s)"), "{text}");
+    assert!(text.contains("duplicate declaration `A`"), "{text}");
+    assert!(text.contains("duplicate declaration `B`"), "{text}");
+    assert!(text.contains("duplicate-declaration"), "{text}");
+}
+
+#[test]
+fn write_files_refuses_to_write_an_invalid_file() {
+    let dir = unique_test_dir("kotlin_validate_write");
+    let root = dir.join("generated");
+    let bad = KtFile::new("io.p")
+        .decl(KtClass::class_("A"))
+        .decl(KtClass::class_("A"));
+    let err = write_files(&[bad], &root).expect_err("invalid file");
+    assert!(matches!(err, WriteKotlinError::Validation(_)));
+    // Nothing was written — validation runs before the output root is touched.
+    assert!(!root.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
