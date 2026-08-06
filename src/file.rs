@@ -10,14 +10,14 @@
 //! collision-free.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 use super::{
-    model::KtFile,
+    model::{KtDecl, KtFile},
     validate::{Diagnostic, Severity, ValidationPolicy},
 };
 
@@ -74,11 +74,26 @@ pub fn merge_files_with(
     policy: &ValidationPolicy,
 ) -> Result<(Vec<KtFile>, Vec<Diagnostic>), WriteKotlinError> {
     let mut groups: BTreeMap<String, KtFile> = BTreeMap::new();
+    // A `Raw` block is a hoisted singleton keyed by its name, so two fragments
+    // may legitimately carry the same one — that is deduplication, not a
+    // mistake. Identical blocks collapse to one here; anything left sharing a
+    // name genuinely differs, and validation reports it.
+    let mut raw_seen: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     for frag in fragments {
+        let seen = raw_seen.entry(frag.package.clone()).or_default();
         let merged = groups
             .entry(frag.package.clone())
             .or_insert_with(|| KtFile::new(frag.package.clone()));
-        merged.decls.extend(frag.decls);
+        for decl in frag.decls {
+            if let KtDecl::Raw { name, code } = &decl {
+                let mut rendered = String::new();
+                code.render(0, &mut rendered);
+                if !seen.insert((name.clone(), rendered)) {
+                    continue;
+                }
+            }
+            merged.decls.push(decl);
+        }
         merged.extra_imports.extend(frag.extra_imports);
     }
     let merged: Vec<KtFile> = groups.into_values().collect();
