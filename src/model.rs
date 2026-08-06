@@ -1,13 +1,34 @@
 //! Declaration model: [`KtFile`] → [`KtDecl`] (classes, functions,
-//! properties, type aliases, raw blocks). Chained builders throughout.
-//! Rendering lives in [`super::render`]; this module is pure data.
+//! properties, type aliases, raw blocks). Chained builders in the same
+//! style as the JniGenBuilder config builder. Rendering lives in
+//! [`super::render`]; this module is pure data.
 
-use super::{code::KtCode, slot::KtPropertyValue, types::KtType};
+use super::{
+    code::Code,
+    expr::{BindingId, ExprArena, KtExpr, KtName, KtStmt},
+    slot::{AnnotationSlot, ExprSlot, KtAccessor, PropertyValue, StaticAnnotationText},
+    types::KtType,
+};
+
+/// Wrap a legacy textual annotation. Every call is a #199 work item; see
+/// [`StaticAnnotationText::from_legacy_string`].
+fn legacy_annotation(a: impl Into<String>) -> AnnotationSlot {
+    AnnotationSlot::Legacy(StaticAnnotationText::from_legacy_string(a))
+}
+
+/// Wrap legacy expression text as a slot. The mechanical 5A bridge: builder
+/// signatures are unchanged, so no producer moves here — only the field types.
+fn legacy_expr<T>(text: impl Into<String>) -> ExprSlot<T> {
+    // `line`, not `wline`: these fields held a plain `String` that the renderer
+    // interpolated verbatim, and wrapping them would reflow existing output.
+    // The bridge has to be byte-identical — this stage moves no artifact.
+    ExprSlot::Legacy(Code::new().line(text.into()))
+}
 
 /// Visibility modifier. `Public` renders explicitly (matching the existing
 /// generated style); `Default` renders nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum KtVis {
+pub enum Vis {
     #[default]
     Default,
     Public,
@@ -15,13 +36,13 @@ pub enum KtVis {
     Private,
 }
 
-impl KtVis {
+impl Vis {
     pub(crate) fn prefix(self) -> &'static str {
         match self {
-            KtVis::Default => "",
-            KtVis::Public => "public ",
-            KtVis::Internal => "internal ",
-            KtVis::Private => "private ",
+            Vis::Default => "",
+            Vis::Public => "public ",
+            Vis::Internal => "internal ",
+            Vis::Private => "private ",
         }
     }
 }
@@ -37,7 +58,7 @@ pub struct KtFile {
     /// file's import set before any declaration renders.
     pub extra_imports: Vec<String>,
     /// Override the banner line prepended to the rendered file.
-    /// `None` uses the default banner constant from the renderer. `Some("")` suppresses it.
+    /// `None` uses [`crate::render::KOTLIN_BANNER`]. `Some("")` suppresses it.
     pub banner: Option<String>,
 }
 
@@ -83,7 +104,7 @@ pub enum KtDecl {
     FunInterface(KtFunInterface),
     Property(KtProperty),
     TypeAlias {
-        vis: KtVis,
+        vis: Vis,
         name: String,
         target: KtType,
     },
@@ -91,7 +112,7 @@ pub enum KtDecl {
     /// used for duplicate detection during merge.
     Raw {
         name: String,
-        code: KtCode,
+        code: Code,
     },
 }
 
@@ -139,7 +160,7 @@ impl From<KtProperty> for KtDecl {
 /// runtime.
 #[derive(Clone, Debug)]
 pub struct KtFunInterface {
-    pub vis: KtVis,
+    pub vis: Vis,
     pub name: String,
     /// Type parameters with variance as written, e.g. `["out R"]`.
     pub type_params: Vec<String>,
@@ -151,14 +172,14 @@ pub struct KtFunInterface {
 impl KtFunInterface {
     pub fn new(name: impl Into<String>, method: KtFun) -> Self {
         Self {
-            vis: KtVis::Default,
+            vis: Vis::Default,
             name: name.into(),
             type_params: Vec::new(),
             kdoc: None,
             method,
         }
     }
-    pub fn vis(mut self, v: KtVis) -> Self {
+    pub fn vis(mut self, v: Vis) -> Self {
         self.vis = v;
         self
     }
@@ -174,11 +195,11 @@ impl KtFunInterface {
 
 /// The kind of class-like declaration.
 #[derive(Clone, Debug)]
-pub enum KtClassKind {
+pub enum ClassKind {
     Plain,
     Abstract,
     Data,
-    /// Enum class with its entries.
+    /// Enum class with its entries: `(NAME, ctor-args-text)`.
     Enum(Vec<KtEnumEntry>),
     /// `@JvmInline value class` (the annotation is added by the renderer).
     ValueInline,
@@ -200,8 +221,8 @@ pub enum KtClassKind {
 #[derive(Clone, Debug)]
 pub struct KtEnumEntry {
     pub name: String,
-    /// Constructor arguments as raw Kotlin text: `NAME(0)`.
-    pub args: Option<KtCode>,
+    /// Constructor arguments: `NAME(0)`.
+    pub args: Option<ExprSlot<Vec<KtExpr>>>,
 }
 
 impl KtEnumEntry {
@@ -212,11 +233,11 @@ impl KtEnumEntry {
             args: None,
         }
     }
-    /// An entry with constructor arguments as raw Kotlin text.
-    pub fn with_args(name: impl Into<String>, args: impl Into<String>) -> Self {
+    /// An entry whose arguments are still legacy text.
+    pub fn legacy_args(name: impl Into<String>, args: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            args: Some(KtCode::new().line(args.into())),
+            args: Some(legacy_expr(args)),
         }
     }
 }
@@ -231,9 +252,13 @@ pub struct KtCtorParam {
     /// Render the `override` modifier (`override val id: Long`) — the
     /// property implements an abstract of a supertype interface.
     pub overrides: bool,
-    pub vis: KtVis,
-    pub default: Option<KtCode>,
-    pub annotations: Vec<String>,
+    pub vis: Vis,
+    pub default: Option<ExprSlot<KtExpr>>,
+    pub annotations: Vec<AnnotationSlot>,
+    /// The AST binder this constructor parameter is — see [`KtParam::binder`].
+    /// A supertype constructor argument (`NativeHandle(initialPtr)`) references
+    /// it through `Local`.
+    pub binder: Option<BindingId>,
 }
 
 impl KtCtorParam {
@@ -243,9 +268,10 @@ impl KtCtorParam {
             ty,
             prop: None,
             overrides: false,
-            vis: KtVis::Default,
+            vis: Vis::Default,
             default: None,
             annotations: Vec::new(),
+            binder: None,
         }
     }
     pub fn val(mut self) -> Self {
@@ -261,16 +287,16 @@ impl KtCtorParam {
         self.prop = Some(true);
         self
     }
-    pub fn vis(mut self, v: KtVis) -> Self {
+    pub fn vis(mut self, v: Vis) -> Self {
         self.vis = v;
         self
     }
     pub fn default(mut self, d: impl Into<String>) -> Self {
-        self.default = Some(KtCode::new().line(d.into()));
+        self.default = Some(legacy_expr(d));
         self
     }
     pub fn annotation(mut self, a: impl Into<String>) -> Self {
-        self.annotations.push(a.into());
+        self.annotations.push(legacy_annotation(a));
         self
     }
 }
@@ -278,26 +304,26 @@ impl KtCtorParam {
 /// A class / object / enum / data / value-class declaration.
 #[derive(Clone, Debug)]
 pub struct KtClass {
-    pub kind: KtClassKind,
+    pub kind: ClassKind,
     pub name: String,
-    pub vis: KtVis,
-    pub annotations: Vec<String>,
+    pub vis: Vis,
+    pub annotations: Vec<AnnotationSlot>,
     pub kdoc: Option<String>,
     pub ctor_params: Vec<KtCtorParam>,
     /// Supertypes with optional constructor-argument text:
     /// `(NativeHandle, Some("initialPtr"))` → `: NativeHandle(initialPtr)`;
     /// `(AutoCloseable, None)` → `: AutoCloseable`.
-    pub supertypes: Vec<(KtType, Option<KtCode>)>,
+    pub supertypes: Vec<(KtType, Option<ExprSlot<Vec<KtExpr>>>)>,
     pub members: Vec<KtDecl>,
     pub companion: Option<Box<KtClass>>,
 }
 
 impl KtClass {
-    pub fn new(kind: KtClassKind, name: impl Into<String>) -> Self {
+    pub fn new(kind: ClassKind, name: impl Into<String>) -> Self {
         Self {
             kind,
             name: name.into(),
-            vis: KtVis::Default,
+            vis: Vis::Default,
             annotations: Vec::new(),
             kdoc: None,
             ctor_params: Vec::new(),
@@ -307,18 +333,18 @@ impl KtClass {
         }
     }
     pub fn object_(name: impl Into<String>) -> Self {
-        Self::new(KtClassKind::Object, name)
+        Self::new(ClassKind::Object, name)
     }
     pub fn companion_object() -> Self {
-        Self::new(KtClassKind::Companion, "")
+        Self::new(ClassKind::Companion, "")
     }
 
-    pub fn vis(mut self, v: KtVis) -> Self {
+    pub fn vis(mut self, v: Vis) -> Self {
         self.vis = v;
         self
     }
     pub fn annotation(mut self, a: impl Into<String>) -> Self {
-        self.annotations.push(a.into());
+        self.annotations.push(legacy_annotation(a));
         self
     }
     pub fn kdoc(mut self, d: impl Into<String>) -> Self {
@@ -330,8 +356,7 @@ impl KtClass {
         self
     }
     pub fn supertype(mut self, ty: KtType, ctor_args: Option<&str>) -> Self {
-        self.supertypes
-            .push((ty, ctor_args.map(|s| KtCode::new().line(s.to_string()))));
+        self.supertypes.push((ty, ctor_args.map(legacy_expr)));
         self
     }
     pub fn member(mut self, d: impl Into<KtDecl>) -> Self {
@@ -351,20 +376,20 @@ pub enum KtBody {
     #[default]
     None,
     /// Single-expression body: `= <expr>`.
-    Expr(KtCode),
+    Expr(ExprSlot<KtExpr>),
     /// Block body: `{ … }`.
-    Block(KtCode),
+    Block(ExprSlot<Vec<KtStmt>>),
 }
 
 /// A function declaration (top-level or member).
 #[derive(Clone, Debug)]
 pub struct KtFun {
     pub name: String,
-    pub vis: KtVis,
+    pub vis: Vis,
     /// Modifier keywords in render order, e.g. `external`, `inline`,
     /// `override`, `abstract`, `operator`.
     pub modifiers: Vec<String>,
-    pub annotations: Vec<String>,
+    pub annotations: Vec<AnnotationSlot>,
     pub kdoc: Option<String>,
     /// Generic type-variable names: `["R"]` → `fun <R> …`.
     pub generics: Vec<String>,
@@ -377,7 +402,7 @@ impl KtFun {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            vis: KtVis::Default,
+            vis: Vis::Default,
             modifiers: Vec::new(),
             annotations: Vec::new(),
             kdoc: None,
@@ -388,7 +413,7 @@ impl KtFun {
         }
     }
 
-    pub fn vis(mut self, v: KtVis) -> Self {
+    pub fn vis(mut self, v: Vis) -> Self {
         self.vis = v;
         self
     }
@@ -397,7 +422,7 @@ impl KtFun {
         self
     }
     pub fn annotation(mut self, a: impl Into<String>) -> Self {
-        self.annotations.push(a.into());
+        self.annotations.push(legacy_annotation(a));
         self
     }
     pub fn kdoc(mut self, d: impl Into<String>) -> Self {
@@ -416,22 +441,67 @@ impl KtFun {
         self.ret = Some(ty);
         self
     }
-    pub fn body(mut self, c: KtCode) -> Self {
-        self.body = KtBody::Block(c);
+    pub fn body(mut self, c: Code) -> Self {
+        self.body = KtBody::Block(ExprSlot::Legacy(c));
         self
     }
-    pub fn expr_body(mut self, c: KtCode) -> Self {
-        self.body = KtBody::Expr(c);
+    pub fn expr_body(mut self, c: Code) -> Self {
+        self.body = KtBody::Expr(ExprSlot::Legacy(c));
+        self
+    }
+
+    /// Give this function a **typed** body that may reference its own
+    /// parameters.
+    ///
+    /// One call does all three things that have to agree: it binds each
+    /// parameter in `arena` as a [`Spelling::Fixed`](super::expr::Spelling)
+    /// binder (so the rendered name stays byte-identical — parameter names are
+    /// Kotlin's named-argument surface), records the ids on the `KtParam`s, and
+    /// puts the same ids in the body slot's scope.
+    ///
+    /// Splitting that across three calls is how the binder, the arena that owns
+    /// it, and the scope it is rendered in would end up disagreeing — the
+    /// cross-arena hazard `ExprArena::graft` exists for, arriving through the
+    /// back door.
+    ///
+    /// `build` receives the parameters' binders in declaration order.
+    pub fn typed_body(
+        mut self,
+        mut arena: ExprArena,
+        build: impl FnOnce(&mut ExprArena, &[BindingId]) -> Vec<KtStmt>,
+    ) -> Self {
+        let scope: Vec<BindingId> = self
+            .params
+            .iter()
+            .map(|p| arena.bind_fixed(KtName::expect(&p.name)))
+            .collect();
+        for (p, id) in self.params.iter_mut().zip(&scope) {
+            p.binder = Some(*id);
+        }
+        let stmts = build(&mut arena, &scope);
+        self.body = KtBody::Block(ExprSlot::ast_in_scope(arena, scope, stmts));
         self
     }
 }
 
-/// A function parameter with an optional default-value expression.
+/// A function parameter with an optional default-value expression (raw
+/// Kotlin text, e.g. a lambda literal).
 #[derive(Clone, Debug)]
 pub struct KtParam {
     pub name: String,
     pub ty: KtType,
-    pub default: Option<KtCode>,
+    pub default: Option<ExprSlot<KtExpr>>,
+    /// The AST binder this parameter **is**, when the enclosing declaration has
+    /// a typed body.
+    ///
+    /// A parameter is a binder exactly as a lambda parameter is, so a typed
+    /// body references it through `Local`, never through `Name` — a name would
+    /// put it back in the free-name set and restore textual capture. `None` on
+    /// the legacy path, where the body is text and the name is all there is.
+    ///
+    /// Set through [`KtFun::typed_body`], which allocates the binder and the
+    /// body's scope together so the two cannot disagree.
+    pub binder: Option<BindingId>,
 }
 
 impl KtParam {
@@ -440,10 +510,11 @@ impl KtParam {
             name: name.into(),
             ty,
             default: None,
+            binder: None,
         }
     }
     pub fn default(mut self, d: impl Into<String>) -> Self {
-        self.default = Some(KtCode::new().line(d.into()));
+        self.default = Some(legacy_expr(d));
         self
     }
 }
@@ -456,17 +527,17 @@ pub struct KtProperty {
     /// The initializer or the delegate — **never both**. The exclusion used to
     /// be two `Option<String>` fields plus a doc comment and a `debug_assert`;
     /// it is now a sum, so the illegal state is unrepresentable.
-    pub value: KtPropertyValue,
+    pub value: PropertyValue,
     pub mutable: bool,
-    pub vis: KtVis,
+    pub vis: Vis,
     /// Inline annotations rendered before the keyword: `@Volatile internal var …`.
-    pub annotations: Vec<String>,
+    pub annotations: Vec<AnnotationSlot>,
     /// Keyword modifiers rendered between visibility and `val`/`var`
     /// (`open`, `final override`, …).
     pub modifiers: Vec<String>,
     pub kdoc: Option<String>,
-    /// Accessor code rendered after the property declaration.
-    pub accessors: Option<KtCode>,
+    /// A structured accessor — a declaration with a body, not an expression.
+    pub accessors: Option<KtAccessor>,
 }
 
 impl KtProperty {
@@ -474,9 +545,9 @@ impl KtProperty {
         Self {
             name: name.into(),
             ty: None,
-            value: KtPropertyValue::None,
+            value: PropertyValue::None,
             mutable: false,
-            vis: KtVis::Default,
+            vis: Vis::Default,
             annotations: Vec::new(),
             modifiers: Vec::new(),
             kdoc: None,
@@ -494,19 +565,19 @@ impl KtProperty {
         self
     }
     pub fn initializer(mut self, i: impl Into<String>) -> Self {
-        self.value = KtPropertyValue::Initializer(KtCode::new().line(i.into()));
+        self.value = PropertyValue::Initializer(legacy_expr(i));
         self
     }
     pub fn delegate(mut self, d: impl Into<String>) -> Self {
-        self.value = KtPropertyValue::Delegate(KtCode::new().line(d.into()));
+        self.value = PropertyValue::Delegate(legacy_expr(d));
         self
     }
-    pub fn vis(mut self, v: KtVis) -> Self {
+    pub fn vis(mut self, v: Vis) -> Self {
         self.vis = v;
         self
     }
     pub fn annotation(mut self, a: impl Into<String>) -> Self {
-        self.annotations.push(a.into());
+        self.annotations.push(legacy_annotation(a));
         self
     }
     pub fn modifier(mut self, m: impl Into<String>) -> Self {
@@ -517,8 +588,8 @@ impl KtProperty {
         self.kdoc = Some(d.into());
         self
     }
-    pub fn accessors(mut self, c: KtCode) -> Self {
-        self.accessors = Some(c);
+    pub fn accessors(mut self, c: Code) -> Self {
+        self.accessors = Some(KtAccessor::legacy(c));
         self
     }
 }
