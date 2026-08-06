@@ -73,7 +73,7 @@ fn broken_declarations() -> KtFile {
         // Two classes of the same name: a redeclaration in the type namespace.
         .decl(KtClass::class_("Session"))
         .decl(KtClass::class_("Session"))
-        // A `fun interface` is a type too, so it collides with a class.
+        // An interface and a type alias are both classifier declarations, so they collide.
         .decl(
             KtClass::interface_("Describable")
                 .member(KtFun::new("describe").returns(KtType::string())),
