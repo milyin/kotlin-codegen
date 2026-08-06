@@ -72,6 +72,8 @@ public abstract class NativeHandle(initialPtr: Long) : AutoCloseable {
 
 public interface Describable {
     fun describe(): String
+
+    fun Sample.label(): String
 }
 
 /** Invoked from the native thread for each reply. */
@@ -114,6 +116,10 @@ public open class Session(initialPtr: Long) : NativeHandle(initialPtr), Describa
         return acc
     }
 
+    public override fun Sample.label(): String = "${keyExpr}@${describe()}"
+
+    public fun ByteArray.toSample(): Sample = Sample(describe(), this)
+
     public class Config {
         val describe = "config"
     }
@@ -123,6 +129,10 @@ public open class Session(initialPtr: Long) : NativeHandle(initialPtr), Describa
         public fun open(config: String = "{}"): Session = Session(JNINative.sessionOpen(config))
     }
 }
+
+public fun Sample.summary(): String = "$keyExpr (${payload.size} bytes)"
+
+public fun <R> List<Reply>.mapValues(transform: (sample: Sample) -> R): List<R> = filterIsInstance<Reply.Value>().map { transform(it.sample) }
 
 public typealias SampleList = List<Sample>
 

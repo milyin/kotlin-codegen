@@ -304,11 +304,12 @@ impl KtFile {
 /// Keeping types and values apart is what allows `class Foo` and `val Foo` to
 /// coexist, which Kotlin permits and this check used to reject.
 ///
-/// **Limitation.** There is no type resolver here, so parameter types are
-/// compared *as written*: `io.p.Foo` and `Foo` are different keys even when
-/// they name the same type, and `fun <T> f(x: T)` does not collide with
-/// `fun <R> f(x: R)`. The check therefore misses some real duplicates. It is a
-/// net, not a proof — and a net that never catches a fish it shouldn't.
+/// **Limitation.** There is no type resolver here, so a function's parameter
+/// types — and its extension receiver — are compared *as written*: `io.p.Foo`
+/// and `Foo` are different keys even when they name the same type, and
+/// `fun <T> f(x: T)` does not collide with `fun <R> f(x: R)`. The check
+/// therefore misses some real duplicates. It is a net, not a proof — and a net
+/// that never catches a fish it shouldn't.
 fn check_scope<'a>(
     decls: &'a [KtDecl],
     ctor_params: &'a [KtCtorParam],
@@ -394,8 +395,6 @@ fn check_scope<'a>(
     }
 }
 
-/// A function's parameter types as written, which is the only signature the
-/// model can offer — see the note on [`check_scope`].
 /// A function's overload identity, as it reads in a diagnostic:
 /// `f(Int)`, or `Foo.f(Int)` for an extension function.
 ///
@@ -410,6 +409,8 @@ fn fun_signature(f: &KtFun) -> String {
     }
 }
 
+/// A function's parameter types as written, which is the only signature the
+/// model can offer — see the note on [`check_scope`].
 fn param_signature(params: &[KtParam]) -> String {
     params
         .iter()

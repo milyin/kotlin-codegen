@@ -247,6 +247,23 @@ fn session_fragment() -> KtFile {
                         .line("return acc"),
                 ),
         )
+        // The interface's member extension, implemented.
+        .member(
+            KtFun::new("label")
+                .vis(KtVis::Public)
+                .modifier("override")
+                .receiver(KtType::cls("Sample"))
+                .returns(KtType::string())
+                .expr_body(KtCode::new().line("\"${keyExpr}@${describe()}\"")),
+        )
+        // A member extension of the class itself.
+        .member(
+            KtFun::new("toSample")
+                .vis(KtVis::Public)
+                .receiver(KtType::byte_array())
+                .returns(KtType::cls("Sample"))
+                .expr_body(KtCode::new().line("Sample(describe(), this)")),
+        )
         // A nested class — its own scope, so its members may reuse names.
         .member(
             KtClass::class_("Config")
@@ -270,7 +287,15 @@ fn session_fragment() -> KtFile {
     // `KtFunSig` is exactly that.
     let describable = KtClass::interface_("Describable")
         .vis(KtVis::Public)
-        .member(KtFunSig::new("describe").returns(KtType::string()));
+        .member(KtFunSig::new("describe").returns(KtType::string()))
+        // A member extension: abstract here, supplied by the implementor.
+        // `KtFunSig` carries a receiver too, so a signature does not quietly
+        // become a plain member.
+        .member(
+            KtFunSig::new("label")
+                .receiver(KtType::cls("Sample"))
+                .returns(KtType::string()),
+        );
 
     // A `fun interface` (SAM) — its single method cannot carry a body.
     let handler = KtFunInterface::new(
@@ -283,6 +308,32 @@ fn session_fragment() -> KtFile {
     .type_param("out R")
     .kdoc("Invoked from the native thread for each reply.");
 
+    // Top-level extension functions. The receiver is a type, not part of the
+    // name, so it resolves through the import set and the name stays a plain
+    // identifier the validator can check as one.
+    let summary = KtFun::new("summary")
+        .vis(KtVis::Public)
+        .receiver(KtType::cls("Sample"))
+        .returns(KtType::string())
+        .expr_body(KtCode::new().line("\"$keyExpr (${payload.size} bytes)\""));
+
+    // Generics render before the receiver, which renders before the name.
+    let map_replies = KtFun::new("mapValues")
+        .vis(KtVis::Public)
+        .generic("R")
+        .receiver(KtType::generic("List", [KtType::cls("Reply")]))
+        .param(KtParam::new(
+            "transform",
+            KtType::lambda(
+                [("sample".to_string(), KtType::cls("Sample"))],
+                KtType::var_r(),
+            ),
+        ))
+        .returns(KtType::generic("List", [KtType::var_r()]))
+        .expr_body(
+            KtCode::new().line("filterIsInstance<Reply.Value>().map { transform(it.sample) }"),
+        );
+
     KtFile::new("io.example.api")
         // FQNs named only from raw body text, which the model cannot see.
         .imports(["io.example.api.internal.JNINative".to_string()])
@@ -290,6 +341,8 @@ fn session_fragment() -> KtFile {
         .decl(describable)
         .decl(handler)
         .decl(session)
+        .decl(summary)
+        .decl(map_replies)
         .decl(KtDecl::TypeAlias {
             vis: KtVis::Public,
             name: "SampleList".to_string(),

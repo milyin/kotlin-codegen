@@ -6,6 +6,7 @@ error [invalid-identifier] in `io.example.broken/My-Class/object`: parameter nam
 error [duplicate-type] in `io.example.broken`: duplicate type `Session`
 error [duplicate-type] in `io.example.broken`: duplicate type `Describable`
 error [duplicate-function] in `io.example.broken`: duplicate function `send(Int)`
+error [duplicate-function] in `io.example.broken`: duplicate function `io.example.Codec.asRaw()`
 error [duplicate-value] in `io.example.broken/Holder`: duplicate value `id`
 error [duplicate-type] in `io.example.broken/Outer`: companion object `Factory` collides with another type of that name
 error [duplicate-raw] in `io.example.broken`: duplicate raw block `__loader`
@@ -17,7 +18,7 @@ error [import-collision] in `io.example.broken`: import simple-name collision: `
 error [invalid-package] in `io..example.object`: `io..example.object` is not a valid Kotlin package path
 
 === merging refuses to produce anything ===
-16 Kotlin validation error(s):
+17 Kotlin validation error(s):
   error [invalid-package] in `io..example.object`: `io..example.object` is not a valid Kotlin package path
   error [invalid-identifier] in `io.example.broken`: class name `My-Class` is not a valid Kotlin identifier
   error [invalid-identifier] in `io.example.broken/My-Class`: constructor parameter name `2fast` is not a valid Kotlin identifier
@@ -26,6 +27,7 @@ error [invalid-package] in `io..example.object`: `io..example.object` is not a v
   error [duplicate-type] in `io.example.broken`: duplicate type `Session`
   error [duplicate-type] in `io.example.broken`: duplicate type `Describable`
   error [duplicate-function] in `io.example.broken`: duplicate function `send(Int)`
+  error [duplicate-function] in `io.example.broken`: duplicate function `io.example.Codec.asRaw()`
   error [duplicate-value] in `io.example.broken/Holder`: duplicate value `id`
   error [duplicate-type] in `io.example.broken/Outer`: companion object `Factory` collides with another type of that name
   error [duplicate-raw] in `io.example.broken`: duplicate raw block `__loader`
@@ -36,12 +38,13 @@ error [invalid-package] in `io..example.object`: `io..example.object` is not a v
   error [import-collision] in `io.example.broken`: import simple-name collision: `io.example.a.Codec` and `io.example.b.Codec`
 
 === the same model under `warn_all()` ===
-merged 2 file(s) with 16 warning(s); generation continues
+merged 2 file(s) with 17 warning(s); generation continues
 
 === one check downgraded, another switched off ===
 error [duplicate-type] in `io.example.broken`: duplicate type `Session`
 error [duplicate-type] in `io.example.broken`: duplicate type `Describable`
 warning [duplicate-function] in `io.example.broken`: duplicate function `send(Int)`
+warning [duplicate-function] in `io.example.broken`: duplicate function `io.example.Codec.asRaw()`
 error [duplicate-value] in `io.example.broken/Holder`: duplicate value `id`
 error [duplicate-type] in `io.example.broken/Outer`: companion object `Factory` collides with another type of that name
 error [duplicate-raw] in `io.example.broken`: duplicate raw block `__loader`
