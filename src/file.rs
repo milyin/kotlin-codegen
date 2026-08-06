@@ -16,12 +16,20 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::model::KtFile;
+use super::{
+    model::{KtDecl, KtFile},
+    validate::{Diagnostic, Severity, ValidationPolicy},
+};
 
 /// Errors surfaced by Kotlin emission.
 #[derive(Debug)]
 pub enum WriteKotlinError {
     Io(std::io::Error),
+    /// One or more error-severity [`Diagnostic`]s. Every problem found is
+    /// reported at once, rather than stopping at the first: fixing one name and
+    /// rerunning the whole build to find the next is a poor loop for a
+    /// generator.
+    Validation(Vec<Diagnostic>),
     Other(String),
 }
 
@@ -29,6 +37,13 @@ impl std::fmt::Display for WriteKotlinError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             WriteKotlinError::Io(e) => write!(f, "I/O error writing Kotlin file: {}", e),
+            WriteKotlinError::Validation(ds) => {
+                writeln!(f, "{} Kotlin validation error(s):", ds.len())?;
+                for d in ds {
+                    writeln!(f, "  {d}")?;
+                }
+                Ok(())
+            }
             WriteKotlinError::Other(s) => write!(f, "Kotlin emission error: {}", s),
         }
     }
@@ -43,69 +58,70 @@ impl From<std::io::Error> for WriteKotlinError {
 }
 
 /// Merge fragments into one [`KtFile`] per package (sorted package order;
-/// within a package, fragments keep their emission order). Fails on a
-/// duplicate top-level declaration name within a package — a single merged
-/// file can't hold two declarations of the same identity.
+/// within a package, fragments keep their emission order), then validate each
+/// merged file with every check at its default severity.
+///
+/// Use [`merge_files_with`] to change a check's severity or to see warnings.
 pub fn merge_files(fragments: Vec<KtFile>) -> Result<Vec<KtFile>, WriteKotlinError> {
+    let (merged, _warnings) = merge_files_with(fragments, &ValidationPolicy::new())?;
+    Ok(merged)
+}
+
+/// [`merge_files`] with per-check severities, also returning the diagnostics
+/// that did not stop generation.
+pub fn merge_files_with(
+    fragments: Vec<KtFile>,
+    policy: &ValidationPolicy,
+) -> Result<(Vec<KtFile>, Vec<Diagnostic>), WriteKotlinError> {
     let mut groups: BTreeMap<String, KtFile> = BTreeMap::new();
-    let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // A `Raw` block is a hoisted singleton keyed by its name, so two fragments
+    // may legitimately carry the same one — that is deduplication, not a
+    // mistake. Identical blocks collapse to one here; anything left sharing a
+    // name genuinely differs, and validation reports it.
+    let mut raw_seen: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     for frag in fragments {
-        let names = seen.entry(frag.package.clone()).or_default();
-        for d in &frag.decls {
-            // Functions may overload (same name, different signature) and Raw
-            // blocks are opaque; only class-like identities must be unique
-            // within a package's single merged file. The "valid overloads"
-            // assumption is now CHECKED upstream: jnigen's `validate_symbols`
-            // (issue #89) rejects two functions with the same erased JVM
-            // signature before any file is written, so a same-named function
-            // reaching here is a genuine overload.
-            let unique_required = matches!(
-                d,
-                super::model::KtDecl::Class(_)
-                    | super::model::KtDecl::TypeAlias { .. }
-                    | super::model::KtDecl::Property(_)
-            );
-            if unique_required && !d.name().is_empty() && !names.insert(d.name().to_string()) {
-                return Err(WriteKotlinError::Other(format!(
-                    "duplicate declaration `{}` in package `{}`",
-                    d.name(),
-                    frag.package
-                )));
-            }
-        }
+        let seen = raw_seen.entry(frag.package.clone()).or_default();
         let merged = groups
             .entry(frag.package.clone())
             .or_insert_with(|| KtFile::new(frag.package.clone()));
-        merged.decls.extend(frag.decls);
-        merged.extra_imports.extend(frag.extra_imports);
-    }
-    // Extra imports carry pre-shortened raw text references, so a simple-name
-    // collision between two distinct FQNs cannot be repaired by qualifying a
-    // use site — reject it (parity with the previous string-merge behavior).
-    // Exception: lowercase simple names are top-level FUNCTION imports, which
-    // Kotlin allows to overload across packages (resolution by signature/
-    // receiver) — e.g. several `asRaw` extension adapters in one file.
-    for (package, file) in &groups {
-        let mut by_simple: BTreeMap<&str, &str> = BTreeMap::new();
-        for imp in &file.extra_imports {
-            let simple = imp.rsplit_once('.').map(|(_, s)| s).unwrap_or(imp.as_str());
-            if simple.chars().next().is_some_and(|c| c.is_lowercase()) {
-                continue;
-            }
-            if let Some(prev) = by_simple.insert(simple, imp.as_str()) {
-                if prev != imp.as_str() {
-                    return Err(WriteKotlinError::Other(format!(
-                        "import simple-name collision in package `{}`: `{}` and `{}`",
-                        package, prev, imp
-                    )));
+        for decl in frag.decls {
+            if let KtDecl::Raw { name, code } = &decl {
+                let mut rendered = String::new();
+                code.render(0, &mut rendered);
+                if !seen.insert((name.clone(), rendered)) {
+                    continue;
                 }
             }
+            merged.decls.push(decl);
         }
+        merged.extra_imports.extend(frag.extra_imports);
     }
-    Ok(groups.into_values().collect())
+    let merged: Vec<KtFile> = groups.into_values().collect();
+    let (errors, warnings) = split_diagnostics(&merged, policy);
+    if errors.is_empty() {
+        Ok((merged, warnings))
+    } else {
+        Err(WriteKotlinError::Validation(errors))
+    }
 }
 
-/// The flattened on-disk path of one merged file under `kotlin_root`.
+/// Validate every file, partitioning the diagnostics by whether they stop
+/// generation.
+fn split_diagnostics(
+    files: &[KtFile],
+    policy: &ValidationPolicy,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    files
+        .iter()
+        .flat_map(|f| f.validate_with(policy))
+        .partition(|d| d.severity == Severity::Error)
+}
+
+/// The flattened on-disk path of one merged file under `kotlin_root`:
+/// `io.zenoh.jni.bytes` becomes `<kotlin_root>/io/zenoh/jni/bytes.kt`.
+///
+/// [`write_files`] uses this to lay out its output; it is public so a consumer
+/// can predict, report or post-process those paths without writing anything.
 /// `fallback_name` names the file when the package is empty.
 pub fn merged_file_path(kotlin_root: &Path, file: &KtFile, fallback_name: &str) -> PathBuf {
     if file.package.is_empty() {
@@ -130,6 +146,24 @@ const OWNERSHIP_MARKER_CONTENT: &str = "kotlin-codegen output v1\n";
 /// endings, so a committed marker checked out with CRLF (git `autocrlf` on
 /// Windows) is still recognized.
 pub fn write_files(files: &[KtFile], kotlin_root: &Path) -> Result<Vec<PathBuf>, WriteKotlinError> {
+    write_files_with(files, kotlin_root, &ValidationPolicy::new()).map(|(paths, _)| paths)
+}
+
+/// [`write_files`] with per-check severities, also returning the diagnostics
+/// that did not stop generation. Nothing is written when any check errors.
+pub fn write_files_with(
+    files: &[KtFile],
+    kotlin_root: &Path,
+    policy: &ValidationPolicy,
+) -> Result<(Vec<PathBuf>, Vec<Diagnostic>), WriteKotlinError> {
+    let (errors, warnings) = split_diagnostics(files, policy);
+    if !errors.is_empty() {
+        return Err(WriteKotlinError::Validation(errors));
+    }
+    write_validated(files, kotlin_root).map(|paths| (paths, warnings))
+}
+
+fn write_validated(files: &[KtFile], kotlin_root: &Path) -> Result<Vec<PathBuf>, WriteKotlinError> {
     let root_state = inspect_root(kotlin_root)?;
     let parent = kotlin_root.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
