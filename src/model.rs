@@ -211,8 +211,6 @@ pub enum KtClassKind {
         entries: Vec<KtEnumEntry>,
     },
     Object,
-    /// `companion object` (only valid as [`KtClass::companion`]).
-    Companion,
     /// A plain `interface` — members with no body render as abstract
     /// signatures.
     Interface,
@@ -235,7 +233,6 @@ impl KtClassKind {
             | KtClassKind::Enum { ctor, .. } => ctor,
             KtClassKind::Value { field } => std::slice::from_ref(field),
             KtClassKind::Object
-            | KtClassKind::Companion
             | KtClassKind::Interface
             | KtClassKind::SealedInterface
             | KtClassKind::DataObject => &[],
@@ -270,7 +267,6 @@ impl KtClassKind {
             KtClassKind::Enum { .. } => "enum class",
             KtClassKind::Value { .. } => "value class",
             KtClassKind::Object => "object",
-            KtClassKind::Companion => "companion object",
             KtClassKind::Interface => "interface",
             KtClassKind::SealedInterface => "sealed interface",
             KtClassKind::DataObject => "data object",
@@ -356,6 +352,73 @@ impl KtCtorParam {
     }
 }
 
+/// A `companion object`.
+///
+/// Its own type rather than a [`KtClassKind`] variant, because a companion is
+/// only meaningful inside a class body: reachable solely as
+/// [`KtClass::companion`], it cannot be built as a top-level declaration.
+///
+/// A companion has no primary constructor, so — unlike the [`KtClass`] it used
+/// to borrow its shape from — there is nowhere to put constructor parameters.
+///
+/// There is no `impl Into<KtDecl>`, so a companion cannot reach a declaration
+/// position at all:
+///
+/// ```compile_fail
+/// use kotlin_codegen::{KtCompanion, KtFile};
+/// // `companion object` is meaningless at file level — and unbuildable.
+/// let _ = KtFile::new("io.p").decl(KtCompanion::new());
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct KtCompanion {
+    /// `None` renders the anonymous form `companion object { … }` (Kotlin names
+    /// it `Companion` implicitly). `Some(n)` renders `companion object n { … }`,
+    /// which an emitter needs when the implicit `Companion` would collide with
+    /// a sibling declaration.
+    pub name: Option<String>,
+    pub vis: KtVis,
+    pub kdoc: Option<String>,
+    pub annotations: Vec<String>,
+    /// Supertypes with optional constructor-argument text, as [`KtClass`].
+    pub supertypes: Vec<(KtType, Option<KtCode>)>,
+    pub members: Vec<KtDecl>,
+}
+
+impl KtCompanion {
+    /// An anonymous `companion object`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// A named `companion object Factory { … }`.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..Self::default()
+        }
+    }
+    pub fn vis(mut self, v: KtVis) -> Self {
+        self.vis = v;
+        self
+    }
+    pub fn kdoc(mut self, d: impl Into<String>) -> Self {
+        self.kdoc = Some(d.into());
+        self
+    }
+    pub fn annotation(mut self, a: impl Into<String>) -> Self {
+        self.annotations.push(a.into());
+        self
+    }
+    pub fn supertype(mut self, ty: KtType, ctor_args: Option<&str>) -> Self {
+        self.supertypes
+            .push((ty, ctor_args.map(|s| KtCode::new().line(s.to_string()))));
+        self
+    }
+    pub fn member(mut self, d: impl Into<KtDecl>) -> Self {
+        self.members.push(d.into());
+        self
+    }
+}
+
 /// A class / object / enum / data / value-class declaration.
 #[derive(Clone, Debug)]
 pub struct KtClass {
@@ -370,7 +433,7 @@ pub struct KtClass {
     /// `(AutoCloseable, None)` → `: AutoCloseable`.
     pub supertypes: Vec<(KtType, Option<KtCode>)>,
     pub members: Vec<KtDecl>,
-    pub companion: Option<Box<KtClass>>,
+    pub companion: Option<KtCompanion>,
 }
 
 impl KtClass {
@@ -444,10 +507,6 @@ impl KtClass {
     pub fn sealed_interface(name: impl Into<String>) -> Self {
         Self::new(KtClassKind::SealedInterface, name)
     }
-    pub fn companion_object() -> Self {
-        Self::new(KtClassKind::Companion, "")
-    }
-
     /// The primary-constructor parameters, whichever kind holds them.
     pub fn ctor_params(&self) -> &[KtCtorParam] {
         self.kind.ctor_params()
@@ -470,7 +529,7 @@ impl KtClass {
     /// # Panics
     ///
     /// If this kind has no primary constructor (`object`, `data object`,
-    /// `interface`, `sealed interface`, `companion object`) or holds a fixed
+    /// `interface`, `sealed interface`) or holds a fixed
     /// number of parameters (`value class` — pass its one property to
     /// [`KtClass::value`]). Both are generator bugs that would otherwise
     /// render as Kotlin that does not compile.
@@ -513,8 +572,8 @@ impl KtClass {
         self.members.push(d.into());
         self
     }
-    pub fn companion(mut self, c: KtClass) -> Self {
-        self.companion = Some(Box::new(c));
+    pub fn companion(mut self, c: KtCompanion) -> Self {
+        self.companion = Some(c);
         self
     }
 }

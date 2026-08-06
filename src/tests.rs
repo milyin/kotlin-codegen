@@ -50,7 +50,7 @@ fn enum_class_with_from_int_companion() {
                 .vis(KtVis::Public),
         )
         .companion(
-            KtClass::companion_object().vis(KtVis::Public).member(
+            KtCompanion::new().vis(KtVis::Public).member(
                 KtFun::new("fromInt")
                     .vis(KtVis::Public)
                     .annotation("JvmStatic")
@@ -144,7 +144,7 @@ fn typed_handle_subclass_with_ctor_args_supertype() {
                 })),
         )
         .companion(
-            KtClass::companion_object().member(
+            KtCompanion::new().member(
                 KtFun::new("freePtr")
                     .annotation("JvmStatic")
                     .modifier("external")
@@ -763,6 +763,42 @@ fn enum_with_primary_constructor_renders_entry_args() {
 enum class Kind(val code: Int) {
     A(1),
     B(2);
+}
+"
+    );
+}
+
+#[test]
+fn named_companion_object_renders_its_name() {
+    let c = KtClass::class_("Holder").companion(
+        KtCompanion::named("Factory")
+            .vis(KtVis::Public)
+            .member(KtFun::new("of").expr_body(KtCode::new().line("Holder()"))),
+    );
+    let src = render::render_one(&c.into(), "io.test");
+    assert_eq!(
+        body_of(&src),
+        "\
+class Holder {
+    public companion object Factory {
+        fun of() = Holder()
+    }
+}
+"
+    );
+}
+
+#[test]
+fn anonymous_companion_object_omits_the_name() {
+    let c = KtClass::class_("Holder").companion(KtCompanion::new().member(KtProperty::val("N").initializer("1")));
+    let src = render::render_one(&c.into(), "io.test");
+    assert_eq!(
+        body_of(&src),
+        "\
+class Holder {
+    companion object {
+        val N = 1
+    }
 }
 "
     );
