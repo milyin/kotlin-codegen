@@ -24,7 +24,8 @@ pub use code::KtCode;
 pub use file::{merge_files, write_files, WriteKotlinError};
 pub use model::{
     KtBody, KtClass, KtClassKind, KtClassModifier, KtCompanion, KtCtorParam, KtDecl, KtEnumEntry,
-    KtFile, KtFun, KtFunInterface, KtParam, KtProperty, KtSuperclass, KtSupertypes, KtVis,
+    KtFile, KtFun, KtFunInterface, KtFunSig, KtParam, KtProperty, KtSuperclass, KtSupertypes,
+    KtVis,
 };
 pub use slot::KtPropertyValue;
 pub use types::{ImportSet, KtType};

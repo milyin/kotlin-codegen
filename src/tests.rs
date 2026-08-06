@@ -659,7 +659,7 @@ fn every_kt_code_position_contributes_its_raw_imports() {
     f = f.param(p);
 
     // fun interface whose METHOD has a defaulted param
-    let mut im = KtFun::new("run");
+    let mut im = KtFunSig::new("run");
     let mut ip = KtParam::new("codec", KtType::cls("Any"));
     ip.default = Some(code("Codec.utf8()", "io.example.Codec"));
     im = im.param(ip);
@@ -833,4 +833,61 @@ fn a_class_cannot_extend_twice() {
     let _ = KtClass::class_("X")
         .extends(KtType::cls("A"), Some("1"))
         .extends(KtType::cls("B"), Some("2"));
+}
+
+#[test]
+fn fun_interface_renders_its_single_abstract_method() {
+    let i = KtFunInterface::new(
+        "Handler",
+        KtFunSig::new("run")
+            .param(KtParam::new("value", KtType::long()))
+            .returns(KtType::boolean()),
+    )
+    .vis(KtVis::Public)
+    .type_param("out R");
+    let src = render::render_one(&i.into(), "io.test");
+    assert_eq!(
+        body_of(&src),
+        "\
+public fun interface Handler<out R> {
+    fun run(value: Long): Boolean
+}
+"
+    );
+}
+
+#[test]
+fn a_signature_becomes_a_bodyless_member() {
+    // `KtFunSig` converts into `KtDecl`, which is how an interface declares an
+    // abstract member without reaching for a body-less `KtFun`.
+    let c = KtClass::interface_("Codec").member(
+        KtFunSig::new("encode")
+            .param(KtParam::new("v", KtType::string()))
+            .returns(KtType::byte_array()),
+    );
+    let src = render::render_one(&c.into(), "io.test");
+    assert_eq!(
+        body_of(&src),
+        "\
+interface Codec {
+    fun encode(v: String): ByteArray
+}
+"
+    );
+}
+
+#[test]
+fn signature_of_a_concrete_function_drops_body_and_modifiers() {
+    let f = KtFun::new("close")
+        .modifier("override")
+        .param(KtParam::new("force", KtType::boolean()))
+        .returns(KtType::unit())
+        .body(KtCode::new().line("free()"));
+    let sig = f.signature();
+    assert_eq!(sig.name, "close");
+    assert_eq!(sig.params.len(), 1);
+    // Round-tripping back through `KtFun` yields an abstract member.
+    let back: KtFun = sig.into();
+    assert!(back.modifiers.is_empty());
+    assert!(matches!(back.body, KtBody::None));
 }
