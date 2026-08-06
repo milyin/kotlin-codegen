@@ -105,7 +105,11 @@ pub fn merge_files(fragments: Vec<KtFile>) -> Result<Vec<KtFile>, WriteKotlinErr
     Ok(groups.into_values().collect())
 }
 
-/// The flattened on-disk path of one merged file under `kotlin_root`.
+/// The flattened on-disk path of one merged file under `kotlin_root`:
+/// `io.zenoh.jni.bytes` becomes `<kotlin_root>/io/zenoh/jni/bytes.kt`.
+///
+/// [`write_files`] uses this to lay out its output; it is public so a consumer
+/// can predict, report or post-process those paths without writing anything.
 /// `fallback_name` names the file when the package is empty.
 pub fn merged_file_path(kotlin_root: &Path, file: &KtFile, fallback_name: &str) -> PathBuf {
     if file.package.is_empty() {

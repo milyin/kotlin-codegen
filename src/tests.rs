@@ -543,10 +543,10 @@ fn merge_files_groups_by_package_and_rejects_duplicates() {
 #[test]
 fn merged_file_path_is_flattened() {
     let f = KtFile::new("io.zenoh.jni.bytes");
-    let p = file::merged_file_path(std::path::Path::new("/root"), &f, "X");
+    let p = merged_file_path(std::path::Path::new("/root"), &f, "X");
     assert_eq!(p, std::path::PathBuf::from("/root/io/zenoh/jni/bytes.kt"));
     let empty = KtFile::new("");
-    let p2 = file::merged_file_path(std::path::Path::new("/root"), &empty, "NativeHandle");
+    let p2 = merged_file_path(std::path::Path::new("/root"), &empty, "NativeHandle");
     assert_eq!(p2, std::path::PathBuf::from("/root/NativeHandle.kt"));
 }
 
@@ -926,4 +926,20 @@ fn external_and_a_body_are_mutually_exclusive() {
 #[should_panic(expected = "`external` is not a modifier here")]
 fn external_cannot_be_passed_as_a_modifier_string() {
     let _ = KtFun::new("f").modifier("external");
+}
+
+/// Both of these were `pub` in private modules — reachable from inside the
+/// crate but not from a consumer. This test is written against the public
+/// paths, so it fails to compile if either is un-exported again.
+#[test]
+fn banner_and_path_helper_are_reachable_from_the_crate_root() {
+    use crate as kotlin_codegen;
+    assert!(kotlin_codegen::KOTLIN_BANNER.starts_with("//"));
+    let f = KtFile::new("io.p");
+    assert_eq!(
+        kotlin_codegen::merged_file_path(std::path::Path::new("/root"), &f, "X"),
+        std::path::PathBuf::from("/root/io/p.kt")
+    );
+    // The default banner is what an un-overridden file actually renders.
+    assert!(f.render().starts_with(kotlin_codegen::KOTLIN_BANNER));
 }
