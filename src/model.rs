@@ -58,8 +58,7 @@ pub struct KtFile {
     /// file's import set before any declaration renders.
     pub extra_imports: Vec<String>,
     /// Override the banner line prepended to the rendered file.
-    /// `None` uses [`crate::render::KOTLIN_BANNER`]. `Some("")` suppresses it.
-    pub banner: Option<String>,
+    /// `None` uses the crate's default banner. `Some("")` suppresses it.
 }
 
 impl KtFile {
