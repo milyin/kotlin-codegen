@@ -1596,3 +1596,26 @@ fn a_named_companion_does_not_collide_across_class_scopes() {
         .decl(KtClass::class_("Factory"));
     assert!(f.validate().is_empty(), "{:#?}", f.validate());
 }
+
+#[test]
+fn merging_carries_a_banner_override_into_the_merged_file() {
+    // The override belongs to the package, not to whichever fragment carried
+    // it, so it must survive a merge that rebuilds the file.
+    let merged = merge_files(vec![
+        KtFile::new("io.p").decl(KtFun::new("a").body(KtCode::new())),
+        KtFile::new("io.p")
+            .banner("// custom")
+            .decl(KtFun::new("b").body(KtCode::new())),
+    ])
+    .expect("merge");
+    assert_eq!(merged[0].banner.as_deref(), Some("// custom"));
+    assert!(merged[0].render().starts_with("// custom\n"));
+
+    // First fragment to set one wins; a later fragment does not clear it.
+    let merged = merge_files(vec![
+        KtFile::new("io.p").banner("// first"),
+        KtFile::new("io.p").banner("// second"),
+    ])
+    .expect("merge");
+    assert_eq!(merged[0].banner.as_deref(), Some("// first"));
+}

@@ -61,6 +61,9 @@ impl From<std::io::Error> for WriteKotlinError {
 /// within a package, fragments keep their emission order), then validate each
 /// merged file with every check at its default severity.
 ///
+/// A [`KtFile::banner`] override carries into the merged file — the first
+/// fragment of a package that sets one wins.
+///
 /// Use [`merge_files_with`] to change a check's severity or to see warnings.
 pub fn merge_files(fragments: Vec<KtFile>) -> Result<Vec<KtFile>, WriteKotlinError> {
     let (merged, _warnings) = merge_files_with(fragments, &ValidationPolicy::new())?;
@@ -95,6 +98,12 @@ pub fn merge_files_with(
             merged.decls.push(decl);
         }
         merged.extra_imports.extend(frag.extra_imports);
+        // A banner override belongs to the package, not to whichever fragment
+        // happened to carry it, so the first fragment that sets one wins and
+        // later fragments do not silently clear it.
+        if merged.banner.is_none() {
+            merged.banner = frag.banner;
+        }
     }
     let merged: Vec<KtFile> = groups.into_values().collect();
     let (errors, warnings) = split_diagnostics(&merged, policy);

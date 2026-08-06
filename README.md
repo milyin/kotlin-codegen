@@ -12,6 +12,29 @@ You build a `KtFile` out of typed pieces, and the renderer produces
 formatted, import-complete Kotlin source text plus a file-writer that lays
 the result out on disk.
 
+## Examples
+
+Two runnable examples, both checked against stored output by
+`tests/examples.rs` so they cannot rot:
+
+```sh
+cargo run --example showcase   # every construct the model can emit
+cargo run --example invalid    # a broken model, and what the validator says
+```
+
+`showcase` is a small but complete generator — it builds `KtFile` fragments,
+merges them so each package collapses to one file, and renders classes,
+objects, enums, data and value classes, sealed interfaces, `fun interface`s,
+type aliases, properties with accessors and delegates, `external` natives, and
+raw blocks. `invalid` shows the two ways a mistake surfaces: as a diagnostic
+from the validator, or as a builder that refuses to construct the value at all.
+
+To accept an intended change to either output:
+
+```sh
+UPDATE_GOLDEN=1 cargo test --test examples   # then review the diff
+```
+
 ## Catching mistakes before `kotlinc` does
 
 A *program* builds the model, so the mistakes are program mistakes: a name
