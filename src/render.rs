@@ -62,7 +62,9 @@ impl KtFile {
                 out.push('\n');
             }
         }
-        out.push('\n');
+        if !out.is_empty() {
+            out.push('\n');
+        }
         out.push_str(&body);
         if !out.ends_with('\n') {
             out.push('\n');
