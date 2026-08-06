@@ -611,7 +611,10 @@ pub struct KtClass {
     /// What the class extends and implements.
     pub supertypes: KtSupertypes,
     pub members: Vec<KtDecl>,
-    pub companion: Option<KtCompanion>,
+    /// Boxed to keep [`KtClass`] — and so `KtDecl::Class`, the largest
+    /// variant of an enum whose others are half the size — from carrying a
+    /// companion's 232 bytes inline in every class that has none.
+    pub companion: Option<Box<KtCompanion>>,
 }
 
 impl KtClass {
@@ -787,7 +790,7 @@ impl KtClass {
         self
     }
     pub fn companion(mut self, c: KtCompanion) -> Self {
-        self.companion = Some(c);
+        self.companion = Some(Box::new(c));
         self
     }
 }

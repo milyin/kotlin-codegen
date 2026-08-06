@@ -1529,3 +1529,19 @@ fn three_colliding_imports_all_report_against_the_one_owner() {
     assert!(diags.iter().all(|d| d.check == Check::ImportCollision));
     assert!(diags.iter().all(|d| d.message.contains("`io.a.Same`")));
 }
+
+#[test]
+fn kt_decl_variants_stay_close_in_size() {
+    // `KtDecl::Class` is the largest variant; clippy's `large_enum_variant`
+    // fires when it exceeds the next-largest by more than 200 bytes, which it
+    // did when `KtClass` held its companion inline.
+    let class = std::mem::size_of::<KtClass>();
+    let next = std::mem::size_of::<KtFun>()
+        .max(std::mem::size_of::<KtProperty>())
+        .max(std::mem::size_of::<KtFunInterface>());
+    assert!(
+        class <= next + 200,
+        "KtClass is {class} bytes against a next-largest of {next}; \
+         box a field before clippy does it for you"
+    );
+}
