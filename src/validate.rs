@@ -26,7 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ident::{is_valid_kotlin_package, is_writable_kotlin_ident},
-    model::{KtClass, KtCtorParam, KtDecl, KtFile, KtParam},
+    model::{KtBody, KtClass, KtClassKind, KtClassModifier, KtCtorParam, KtDecl, KtFile, KtParam},
+    slot::KtPropertyValue,
 };
 
 /// Which check produced a [`Diagnostic`].
@@ -54,6 +55,14 @@ pub enum Check {
     /// rather than reported (see [`merge_files`](super::merge_files)), so this
     /// means two different blocks are claiming one identity.
     DuplicateRaw,
+    /// A property has no type, no value and no accessors — `val x` alone,
+    /// which is never legal.
+    PropertyWithoutTypeOrValue,
+    /// An `enum class` declares primary-constructor parameters, but an entry
+    /// passes no arguments.
+    EnumEntryMissingArguments,
+    /// A function has no body somewhere a bodiless function is not allowed.
+    FunctionWithoutBody,
     /// Two distinct FQNs referenced from raw text share a simple name, so the
     /// text cannot be made to refer to both.
     ImportCollision,
@@ -69,6 +78,9 @@ impl Check {
             Check::DuplicateValue => "duplicate-value",
             Check::DuplicateFunction => "duplicate-function",
             Check::DuplicateRaw => "duplicate-raw",
+            Check::PropertyWithoutTypeOrValue => "property-without-type-or-value",
+            Check::EnumEntryMissingArguments => "enum-entry-missing-arguments",
+            Check::FunctionWithoutBody => "function-without-body",
             Check::ImportCollision => "import-collision",
         }
     }
@@ -217,6 +229,7 @@ impl KtFile {
         let mut d = Diagnostics::new(policy);
         check_identifiers(self, &mut d);
         check_scope(&self.decls, &[], &self.package, &mut d);
+        check_shapes(&self.decls, Container::File, &self.package, &mut d);
         check_extra_imports(self, &mut d);
         d.finish()
     }
@@ -451,5 +464,115 @@ fn check_class_identifiers(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
         for m in &comp.members {
             check_decl_identifiers(m, &cscope, d);
         }
+    }
+}
+
+/// What encloses a declaration. A bodiless function is legal or not depending
+/// on where it sits, which no type in the model can capture — so this is the
+/// context the shape checks need.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Container {
+    /// Top level of a file.
+    File,
+    /// An `interface` or `sealed interface`: members without a body are
+    /// abstract by position, no keyword required.
+    Interface,
+    /// An `abstract` or `sealed` class: a member may be abstract, but must say
+    /// so.
+    Abstract,
+    /// Anything else — every function needs a body.
+    Concrete,
+}
+
+impl Container {
+    fn of(c: &KtClass) -> Self {
+        match &c.kind {
+            KtClassKind::Interface | KtClassKind::SealedInterface => Container::Interface,
+            KtClassKind::Class {
+                modifier: Some(KtClassModifier::Abstract) | Some(KtClassModifier::Sealed),
+                ..
+            } => Container::Abstract,
+            _ => Container::Concrete,
+        }
+    }
+}
+
+/// The shapes that [Part A](https://github.com/milyin/kotlin-codegen/pull/6)
+/// could not make unrepresentable, because each depends on a relation between
+/// fields or on where a declaration sits rather than on one field's type.
+fn check_shapes(decls: &[KtDecl], container: Container, scope: &str, d: &mut Diagnostics<'_>) {
+    for decl in decls {
+        match decl {
+            KtDecl::Property(p) => {
+                // Only the all-absent case is unambiguously wrong. A type alone
+                // is an abstract property; a value alone infers its type.
+                if p.ty.is_none()
+                    && matches!(p.value, KtPropertyValue::None)
+                    && p.accessors.is_none()
+                {
+                    d.push(
+                        Check::PropertyWithoutTypeOrValue,
+                        scope,
+                        format!(
+                            "property `{}` has no type, no value and no accessors",
+                            p.name
+                        ),
+                    );
+                }
+            }
+            KtDecl::Fun(f) => {
+                if !matches!(f.body, KtBody::None) {
+                    continue;
+                }
+                let allowed = match container {
+                    Container::Interface => true,
+                    Container::Abstract => f
+                        .modifiers
+                        .iter()
+                        .any(|m| m.split(' ').any(|w| w == "abstract")),
+                    Container::File | Container::Concrete => false,
+                };
+                if !allowed {
+                    d.push(
+                        Check::FunctionWithoutBody,
+                        scope,
+                        format!(
+                            "function `{}` has no body; only an interface member, or an \
+                             `abstract` member of an abstract class, may omit one",
+                            f.name
+                        ),
+                    );
+                }
+            }
+            KtDecl::Class(c) => check_class_shapes(c, scope, d),
+            KtDecl::FunInterface(_) | KtDecl::TypeAlias { .. } | KtDecl::Raw { .. } => {}
+        }
+    }
+}
+
+fn check_class_shapes(c: &KtClass, scope: &str, d: &mut Diagnostics<'_>) {
+    let inner = format!("{scope}/{}", c.name);
+    // Every entry of an enum with a primary constructor must call it.
+    if let KtClassKind::Enum { ctor, entries } = &c.kind {
+        if !ctor.is_empty() {
+            for e in entries.iter().filter(|e| e.args.is_none()) {
+                d.push(
+                    Check::EnumEntryMissingArguments,
+                    &inner,
+                    format!(
+                        "entry `{}` passes no arguments, but the enum declares {} \
+                         constructor parameter(s)",
+                        e.name,
+                        ctor.len()
+                    ),
+                );
+            }
+        }
+    }
+    check_shapes(&c.members, Container::of(c), &inner, d);
+    if let Some(comp) = &c.companion {
+        let cscope = format!("{inner}/{}", comp.name.as_deref().unwrap_or("Companion"));
+        // A companion object is concrete: its members need bodies.
+        check_shapes(&comp.members, Container::Concrete, &cscope, d);
     }
 }

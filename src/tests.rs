@@ -653,7 +653,9 @@ fn every_kt_code_position_contributes_its_raw_imports() {
     }
 
     // fn param default
-    let mut f = KtFun::new("withDefault").vis(KtVis::Public);
+    let mut f = KtFun::new("withDefault")
+        .vis(KtVis::Public)
+        .body(KtCode::new());
     let mut p = KtParam::new("factory", KtType::cls("Any"));
     p.default = Some(code("Factory.make()", "io.example.Factory"));
     f = f.param(p);
@@ -1046,7 +1048,11 @@ fn invalid_identifiers_are_reported_with_their_location() {
     let f = KtFile::new("io.p").decl(
         KtClass::class_("My-Class")
             .ctor_param(KtCtorParam::new("2fast", KtType::int()))
-            .member(KtFun::new("object").param(KtParam::new("in", KtType::int())))
+            .member(
+                KtFun::new("object")
+                    .param(KtParam::new("in", KtType::int()))
+                    .body(KtCode::new()),
+            )
             .companion(KtCompanion::named("val").member(KtProperty::val("ok").initializer("1"))),
     );
     let diags = f.validate();
@@ -1278,4 +1284,97 @@ fn a_nested_class_is_its_own_scope() {
             .member(KtClass::class_("Inner").member(KtProperty::val("value").initializer("2"))),
     );
     assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn a_bare_property_is_reported() {
+    let f = KtFile::new("io.p").decl(KtProperty::val("x"));
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::PropertyWithoutTypeOrValue);
+}
+
+#[test]
+fn a_property_with_any_one_of_the_three_is_accepted() {
+    // Type alone is an abstract property; a value alone infers its type;
+    // accessors alone is the third legal shape. Only all-absent is wrong.
+    let f = KtFile::new("io.p")
+        .decl(KtProperty::val("a").ty(KtType::int()))
+        .decl(KtProperty::val("b").initializer("1"))
+        .decl(KtProperty::val("c").delegate("lazy { 1 }"))
+        .decl(KtProperty::val("d").accessors(KtCode::new().line("get() = 1")));
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn enum_entries_must_call_a_declared_primary_constructor() {
+    let f = KtFile::new("io.p").decl(
+        KtClass::enum_("Kind")
+            .ctor_param(KtCtorParam::new("code", KtType::int()).val())
+            .entry(KtEnumEntry::with_args("A", "1"))
+            .entry(KtEnumEntry::new("B")),
+    );
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::EnumEntryMissingArguments);
+    assert_eq!(diags[0].scope, "io.p/Kind");
+    assert!(diags[0].message.contains("`B`"), "{diags:#?}");
+}
+
+#[test]
+fn an_enum_without_a_constructor_needs_no_entry_arguments() {
+    let f = KtFile::new("io.p").decl(
+        KtClass::enum_("Kind")
+            .entry(KtEnumEntry::new("A"))
+            .entry(KtEnumEntry::new("B")),
+    );
+    assert!(f.validate().is_empty(), "{:#?}", f.validate());
+}
+
+#[test]
+fn a_bodyless_function_is_allowed_only_where_it_means_abstract() {
+    // Interface member: abstract by position, no keyword needed.
+    let ok_iface = KtFile::new("io.p")
+        .decl(KtClass::interface_("I").member(KtFunSig::new("run")))
+        .decl(KtClass::sealed_interface("S").member(KtFunSig::new("run")));
+    assert!(ok_iface.validate().is_empty(), "{:#?}", ok_iface.validate());
+
+    // Abstract class member: allowed, but it has to say `abstract`.
+    let ok_abstract = KtFile::new("io.p").decl(
+        KtClass::class_with(KtClassModifier::Abstract, "A")
+            .member(KtFun::new("run").modifier("abstract")),
+    );
+    assert!(
+        ok_abstract.validate().is_empty(),
+        "{:#?}",
+        ok_abstract.validate()
+    );
+
+    let missing_keyword = KtFile::new("io.p")
+        .decl(KtClass::class_with(KtClassModifier::Abstract, "A").member(KtFun::new("run")));
+    assert_eq!(
+        missing_keyword.validate()[0].check,
+        Check::FunctionWithoutBody
+    );
+
+    // Top level and inside a concrete class, a body is always required.
+    let top_level = KtFile::new("io.p").decl(KtFun::new("run"));
+    assert_eq!(top_level.validate()[0].check, Check::FunctionWithoutBody);
+
+    let concrete = KtFile::new("io.p").decl(KtClass::class_("C").member(KtFun::new("run")));
+    assert_eq!(concrete.validate()[0].check, Check::FunctionWithoutBody);
+
+    // `external` counts as having a body kind, so it is never flagged.
+    let ext = KtFile::new("io.p").decl(KtFun::new("run").external());
+    assert!(ext.validate().is_empty(), "{:#?}", ext.validate());
+}
+
+#[test]
+fn a_companion_is_concrete_so_its_members_need_bodies() {
+    let f = KtFile::new("io.p")
+        .decl(KtClass::interface_("I").companion(KtCompanion::new().member(KtFun::new("of"))));
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].check, Check::FunctionWithoutBody);
+    assert_eq!(diags[0].scope, "io.p/I/Companion");
 }
