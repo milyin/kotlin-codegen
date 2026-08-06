@@ -39,28 +39,28 @@ fn body_of(src: &str) -> &str {
 #[test]
 fn enum_class_with_from_int_companion() {
     let class = KtClass::new(
-        ClassKind::Enum(vec![
-            KtEnumEntry::legacy_args("RED", "0"),
-            KtEnumEntry::legacy_args("GREEN", "5"),
-            KtEnumEntry::legacy_args("BLUE", "6"),
+        KtClassKind::Enum(vec![
+            KtEnumEntry::with_args("RED", "0"),
+            KtEnumEntry::with_args("GREEN", "5"),
+            KtEnumEntry::with_args("BLUE", "6"),
         ]),
         "Color",
     )
-    .vis(Vis::Public)
+    .vis(KtVis::Public)
     .kdoc("JVM-side surface for the native Rust `Color` enum.")
     .ctor_param(
         KtCtorParam::new("value", KtType::int())
             .val()
-            .vis(Vis::Public),
+            .vis(KtVis::Public),
     )
     .companion(
-        KtClass::companion_object().vis(Vis::Public).member(
+        KtClass::companion_object().vis(KtVis::Public).member(
             KtFun::new("fromInt")
-                .vis(Vis::Public)
+                .vis(KtVis::Public)
                 .annotation("JvmStatic")
                 .param(KtParam::new("value", KtType::int()))
                 .returns(KtType::cls("Color"))
-                .expr_body(Code::new().line("entries.first { it.value == value }")),
+                .expr_body(KtCode::new().line("entries.first { it.value == value }")),
         ),
     );
     let src = render::render_one(&class.into(), "io.test.jni");
@@ -84,12 +84,12 @@ public enum class Color(public val value: Int) {
 
 #[test]
 fn jvm_inline_value_class() {
-    let class = KtClass::new(ClassKind::ValueInline, "ZenohId")
-        .vis(Vis::Public)
+    let class = KtClass::new(KtClassKind::ValueInline, "ZenohId")
+        .vis(KtVis::Public)
         .ctor_param(
             KtCtorParam::new("bytes", KtType::byte_array())
                 .val()
-                .vis(Vis::Public),
+                .vis(KtVis::Public),
         );
     let src = render::render_one(&class.into(), "io.test.jni");
     assert_eq!(
@@ -103,22 +103,22 @@ public value class ZenohId(public val bytes: ByteArray)
 
 #[test]
 fn abstract_class_with_volatile_property_and_supertype() {
-    let class = KtClass::new(ClassKind::Abstract, "NativeHandle")
-        .vis(Vis::Public)
+    let class = KtClass::new(KtClassKind::Abstract, "NativeHandle")
+        .vis(KtVis::Public)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
         .supertype(KtType::cls("AutoCloseable"), None)
         .member(
             KtProperty::var("ptr")
                 .ty(KtType::long())
                 .initializer("initialPtr")
-                .vis(Vis::Internal)
+                .vis(KtVis::Internal)
                 .annotation("Volatile"),
         )
         .member(
             KtFun::new("peek")
-                .vis(Vis::Public)
+                .vis(KtVis::Public)
                 .returns(KtType::long())
-                .expr_body(Code::new().line("ptr")),
+                .expr_body(KtCode::new().line("ptr")),
         );
     let src = render::render_one(&class.into(), "io.test.jni");
     assert_eq!(
@@ -135,15 +135,15 @@ public abstract class NativeHandle(initialPtr: Long) : AutoCloseable {
 
 #[test]
 fn typed_handle_subclass_with_ctor_args_supertype() {
-    let class = KtClass::new(ClassKind::Plain, "ZThing")
-        .vis(Vis::Public)
+    let class = KtClass::new(KtClassKind::Plain, "ZThing")
+        .vis(KtVis::Public)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
         .supertype(KtType::cls("io.test.jni.NativeHandle"), Some("initialPtr"))
         .member(
             KtFun::new("close")
                 .annotation("Synchronized")
                 .modifier("override")
-                .body(Code::new().blk("if (ptr != 0L) {", |c| {
+                .body(KtCode::new().blk("if (ptr != 0L) {", |c| {
                     c.line("freePtr(ptr)").line("ptr = ptr or 1L")
                 })),
         )
@@ -182,7 +182,7 @@ public class ZThing(initialPtr: Long) : NativeHandle(initialPtr) {
 #[test]
 fn object_with_external_funs() {
     let obj = KtClass::object_("JNINative")
-        .vis(Vis::Internal)
+        .vis(KtVis::Internal)
         .member(
             KtFun::new("zThingNew")
                 .modifier("external")
@@ -210,7 +210,7 @@ internal object JNINative {
 #[test]
 fn top_level_fun_with_generics_named_lambda_and_default() {
     let f = KtFun::new("zThingSub")
-        .vis(Vis::Public)
+        .vis(KtVis::Public)
         .annotation("Suppress(\"UNCHECKED_CAST\")")
         .generic("R")
         .param(KtParam::new(
@@ -245,7 +245,7 @@ fn top_level_fun_with_generics_named_lambda_and_default() {
         ))
         .returns(KtType::var_r())
         .body(
-            Code::new()
+            KtCode::new()
                 .line("var __cap_failed = false")
                 .blk("val __ret = run {", |c| {
                     c.line("(JNINative.zThingSub(thing.ptr, build, __cap) as R)")
@@ -277,9 +277,9 @@ public fun <R> zThingSub(
 #[test]
 fn unit_return_is_omitted() {
     let f = KtFun::new("doIt")
-        .vis(Vis::Public)
+        .vis(KtVis::Public)
         .returns(KtType::unit())
-        .body(Code::new().line("work()"));
+        .body(KtCode::new().line("work()"));
     let src = render::render_one(&f.into(), "p");
     assert!(src.contains("public fun doIt() {"), "{src}");
     assert!(!src.contains(": Unit"), "{src}");
@@ -289,11 +289,11 @@ fn unit_return_is_omitted() {
 fn long_signature_wraps_params_one_per_line() {
     // Short signatures stay on a single line.
     let short = KtFun::new("short")
-        .vis(Vis::Public)
+        .vis(KtVis::Public)
         .param(KtParam::new("a", KtType::int()))
         .param(KtParam::new("b", KtType::int()))
         .returns(KtType::int())
-        .body(Code::new().line("a + b"));
+        .body(KtCode::new().line("a + b"));
     let src = render::render_one(&short.into(), "p");
     assert!(
         src.contains("public fun short(a: Int, b: Int): Int {"),
@@ -303,14 +303,14 @@ fn long_signature_wraps_params_one_per_line() {
     // A signature wider than the threshold breaks one parameter per line,
     // with a trailing comma and the closing paren at the function indent.
     let long = KtFun::new("zSessionDeclareSubscriber")
-        .vis(Vis::Public)
+        .vis(KtVis::Public)
         .param(KtParam::new("session", KtType::cls("ZSession")))
         .param(KtParam::new("keyExprSel", KtType::int()))
         .param(KtParam::new("keyExpr0", KtType::string().nullable()))
         .param(KtParam::new("keyExpr1", KtType::cls("ZKeyExpr").nullable()))
         .param(KtParam::new("onClose", KtType::lambda([], KtType::unit())))
         .returns(KtType::cls("ZSubscriber"))
-        .body(Code::new().line("TODO()"));
+        .body(KtCode::new().line("TODO()"));
     let src = render::render_one(&long.into(), "p");
     assert!(
         src.contains(
@@ -347,7 +347,7 @@ fn long_function_type_param_wraps_its_own_params() {
         KtType::unit(),
     );
     let f = KtFun::new("declareSubscriber")
-        .vis(Vis::Public)
+        .vis(KtVis::Public)
         .param(KtParam::new("session", KtType::cls("ZSession")))
         .param(KtParam::new("callback", cb))
         .param(
@@ -361,7 +361,7 @@ fn long_function_type_param_wraps_its_own_params() {
             .default("{ __de_je -> error(__de_je ?: \"\") }"),
         )
         .returns(KtType::cls("ZSubscriber"))
-        .body(Code::new().line("TODO()"));
+        .body(KtCode::new().line("TODO()"));
     let src = render::render_one(&f.into(), "p");
     assert!(
         src.contains(
@@ -407,11 +407,11 @@ fn nested_function_type_params_wrap_recursively() {
         KtType::cls("ZSubscriber"),
     );
     let f = KtFun::new("declareWithNestedCallback")
-        .vis(Vis::Public)
+        .vis(KtVis::Public)
         .param(KtParam::new("session", KtType::cls("ZSession")))
         .param(KtParam::new("register", register))
         .returns(KtType::cls("ZSubscriber"))
-        .body(Code::new().line("TODO()"));
+        .body(KtCode::new().line("TODO()"));
     let src = render::render_one(&f.into(), "p");
     assert!(
         src.contains(
@@ -435,7 +435,7 @@ fn nested_function_type_params_wrap_recursively() {
 #[test]
 fn typealias_renders() {
     let d = KtDecl::TypeAlias {
-        vis: Vis::Public,
+        vis: KtVis::Public,
         name: "OldName".into(),
         target: KtType::cls("io.test.jni.NewName"),
     };
@@ -449,7 +449,7 @@ fn import_collision_falls_back_to_fqn() {
     let f = KtFun::new("f")
         .param(KtParam::new("a", KtType::cls("io.a.Same")))
         .param(KtParam::new("b", KtType::cls("io.b.Same")))
-        .body(Code::new());
+        .body(KtCode::new());
     let src = render::render_one(&f.into(), "p");
     assert!(src.contains("import io.a.Same"), "{src}");
     assert!(!src.contains("import io.b.Same"), "{src}");
@@ -460,7 +460,7 @@ fn import_collision_falls_back_to_fqn() {
 fn same_package_types_need_no_import() {
     let f = KtFun::new("f")
         .param(KtParam::new("a", KtType::cls("io.p.Local")))
-        .body(Code::new());
+        .body(KtCode::new());
     let src = render::render_one(&f.into(), "io.p");
     assert!(!src.contains("import io.p.Local"), "{src}");
     assert!(src.contains("a: Local"), "{src}");
@@ -531,16 +531,16 @@ fn display_renders_types_verbatim() {
 
 #[test]
 fn merge_files_groups_by_package_and_rejects_duplicates() {
-    let a = KtFile::new("io.p").decl(KtClass::new(ClassKind::Plain, "A").vis(Vis::Public));
-    let b = KtFile::new("io.p").decl(KtFun::new("f").body(Code::new()));
-    let c = KtFile::new("io.q").decl(KtClass::new(ClassKind::Plain, "C"));
+    let a = KtFile::new("io.p").decl(KtClass::new(KtClassKind::Plain, "A").vis(KtVis::Public));
+    let b = KtFile::new("io.p").decl(KtFun::new("f").body(KtCode::new()));
+    let c = KtFile::new("io.q").decl(KtClass::new(KtClassKind::Plain, "C"));
     let merged = merge_files(vec![a, b, c]).expect("merge");
     assert_eq!(merged.len(), 2);
     assert_eq!(merged[0].package, "io.p");
     assert_eq!(merged[0].decls.len(), 2);
 
-    let d1 = KtFile::new("io.p").decl(KtClass::new(ClassKind::Plain, "A"));
-    let d2 = KtFile::new("io.p").decl(KtClass::new(ClassKind::Plain, "A"));
+    let d1 = KtFile::new("io.p").decl(KtClass::new(KtClassKind::Plain, "A"));
+    let d2 = KtFile::new("io.p").decl(KtClass::new(KtClassKind::Plain, "A"));
     assert!(merge_files(vec![d1, d2]).is_err());
 }
 
@@ -603,18 +603,18 @@ fn write_files_accepts_crlf_marker() {
 fn write_files_replaces_marked_root_and_preserves_it_on_staging_failure() {
     let dir = unique_test_dir("kotlin_owned_root");
     let root = dir.join("generated");
-    let initial = KtFile::new("io.test").decl(KtFun::new("first").body(Code::new()));
+    let initial = KtFile::new("io.test").decl(KtFun::new("first").body(KtCode::new()));
     write_files(&[initial], &root).unwrap();
     let stale = root.join("stale.kt");
     fs::write(&stale, "stale\n").unwrap();
 
-    let replacement = KtFile::new("io.test").decl(KtFun::new("second").body(Code::new()));
+    let replacement = KtFile::new("io.test").decl(KtFun::new("second").body(KtCode::new()));
     write_files(&[replacement], &root).unwrap();
     assert!(!stale.exists());
     assert!(root.join(".kotlin-codegen-output").exists());
     assert!(root.join("io/test.kt").exists());
 
-    let escaping_output = KtFile::new("../outside").decl(KtFun::new("one").body(Code::new()));
+    let escaping_output = KtFile::new("../outside").decl(KtFun::new("one").body(KtCode::new()));
     assert!(write_files(&[escaping_output], &root).is_err());
     assert!(root.join("io/test.kt").exists());
 
@@ -623,7 +623,7 @@ fn write_files_replaces_marked_root_and_preserves_it_on_staging_failure() {
 
 #[test]
 fn multiline_kdoc() {
-    let c = KtClass::new(ClassKind::Plain, "X").kdoc("First line.\n\nSecond paragraph.");
+    let c = KtClass::new(KtClassKind::Plain, "X").kdoc("First line.\n\nSecond paragraph.");
     let src = render::render_one(&c.into(), "p");
     assert!(
         src.contains("/**\n * First line.\n *\n * Second paragraph.\n */\nclass X"),
@@ -635,7 +635,7 @@ fn multiline_kdoc() {
 fn delegated_property_renders_by_clause() {
     let p = KtProperty::val("MAGIC")
         .ty(KtType::long())
-        .vis(Vis::Public)
+        .vis(KtVis::Public)
         .delegate("lazy { constGetMagic(handler) }");
     let src = render::render_one(&p.into(), "p");
     assert!(
@@ -644,53 +644,48 @@ fn delegated_property_renders_by_clause() {
     );
 }
 
-/// Every position that now holds an `ExprSlot` must have its `Code::import`
+/// Every position that holds a `KtCode` value must have its `KtCode::import`
 /// collected by the file's raw-import prepass.
 ///
-/// A `Legacy(Code)` renders raw text, and `Code::import` is the **only** place
-/// its FQNs are recorded — so a position the prepass skips renders
-/// `Factory.make()` and never emits `import io.example.Factory`, i.e.
-/// uncompilable Kotlin. These are the rows the walk previously missed:
-/// function-parameter defaults, constructor-parameter defaults, supertype
-/// constructor arguments, enum-entry arguments, and a `fun interface`'s method.
+/// A `KtCode` body can carry `.import(fqn)` — the **only** place such FQNs are
+/// recorded — so a position the prepass skips renders `Factory.make()` and
+/// never emits `import io.example.Factory`, i.e. uncompilable Kotlin.
 #[test]
-fn every_expression_slot_contributes_its_raw_imports() {
-    // One helper, generic over the slot's payload — the positions differ
-    // (`KtExpr` vs `Vec<KtExpr>`) but the `Legacy` arm is the same `Code`.
-    fn slot<T>(text: &str, fqn: &str) -> ExprSlot<T> {
-        ExprSlot::legacy(Code::new().line(text).import(fqn))
+fn every_kt_code_position_contributes_its_raw_imports() {
+    fn code(text: &str, fqn: &str) -> KtCode {
+        KtCode::new().line(text).import(fqn)
     }
 
     // fn param default
-    let mut f = KtFun::new("withDefault").vis(Vis::Public);
+    let mut f = KtFun::new("withDefault").vis(KtVis::Public);
     let mut p = KtParam::new("factory", KtType::cls("Any"));
-    p.default = Some(slot("Factory.make()", "io.example.Factory"));
+    p.default = Some(code("Factory.make()", "io.example.Factory"));
     f = f.param(p);
 
     // fun interface whose METHOD has a defaulted param
     let mut im = KtFun::new("run");
     let mut ip = KtParam::new("codec", KtType::cls("Any"));
-    ip.default = Some(slot("Codec.utf8()", "io.example.Codec"));
+    ip.default = Some(code("Codec.utf8()", "io.example.Codec"));
     im = im.param(ip);
-    let iface = KtFunInterface::new("Handler", im).vis(Vis::Public);
+    let iface = KtFunInterface::new("Handler", im).vis(KtVis::Public);
 
     // ctor param default + supertype ctor args
     let mut cp = KtCtorParam::new("seed", KtType::long());
-    cp.default = Some(slot("Seed.zero()", "io.example.Seed"));
-    let mut cls = KtClass::new(ClassKind::Plain, "Holder")
-        .vis(Vis::Public)
+    cp.default = Some(code("Seed.zero()", "io.example.Seed"));
+    let mut cls = KtClass::new(KtClassKind::Plain, "Holder")
+        .vis(KtVis::Public)
         .ctor_param(cp);
     cls.supertypes.push((
         KtType::cls("Base"),
-        Some(slot("Anchor.of(1)", "io.example.Anchor")),
+        Some(code("Anchor.of(1)", "io.example.Anchor")),
     ));
 
     // enum entry args
     let entries = vec![KtEnumEntry {
         name: "FIRST".into(),
-        args: Some(slot("Weight.one()", "io.example.Weight")),
+        args: Some(code("Weight.one()", "io.example.Weight")),
     }];
-    let enum_cls = KtClass::new(ClassKind::Enum(entries), "Kind").vis(Vis::Public);
+    let enum_cls = KtClass::new(KtClassKind::Enum(entries), "Kind").vis(KtVis::Public);
 
     let src = KtFile::new("io.test")
         .decl(f)
@@ -711,45 +706,4 @@ fn every_expression_slot_contributes_its_raw_imports() {
             "missing `import {fqn}` — that slot's raw imports were dropped\n{src}"
         );
     }
-}
-
-/// The AST surface #193 and #199 will build against must be reachable by the
-/// **normal** `kt::` path, not only via `kt::expr::`.
-///
-/// `KtLambda` was missing from the re-export list even though
-/// `with_trailing_lambda` requires that concrete type, so a downstream emitter
-/// would have had to reach into the module's internals for it. This names each
-/// intended type through `super::*` — the same glob the back-end imports — so a
-/// dropped re-export is a compile error here rather than a surprise at the call
-/// site.
-#[test]
-fn the_ast_surface_is_reachable_by_its_intended_path() {
-    let mut arena: ExprArena = ExprArena::new();
-    let id: BindingId = arena.bind_fixed(KtName::expect("v"));
-    let _: &Binder = arena.binder(id);
-    let _: ArenaId = id.arena();
-
-    let lambda: KtLambda = KtLambda::expr([id], KtExpr::local(id));
-    let call: KtExpr = KtExpr::free_call("f", []).with_trailing_lambda(lambda);
-    let _: KtStmt = KtStmt::Expr(call.clone());
-    let _: KtPattern = KtPattern::Else;
-    let _: KtLiteral = KtLiteral::Null;
-    let _: Spelling = Spelling::Fresh(NameHint::new("x"));
-
-    // The slot surface, likewise.
-    let _: ExprSlot<KtExpr> = ExprSlot::ast(arena.clone(), call.clone());
-    let _: PropertyValue = PropertyValue::None;
-    let _: KtAccessor = KtAccessor::get_expr(arena.clone(), call.clone());
-    let _: AccessorTree = AccessorTree::Expr(slot::Ast::new(arena.clone(), call.clone()));
-    let _: KtAnnotation = KtAnnotation::new(KtName::expect("JvmStatic"));
-    // Through the macro, which is the intended constructor for literal
-    // annotation text — and keeps this test out of the `from_legacy_string`
-    // audit, whose job is to count *generator* call sites.
-    let _: AnnotationSlot = AnnotationSlot::Legacy(slot::kt_annotation_text!("JvmStatic"));
-
-    // …and the tree operations.
-    let _ = free_names(&call);
-    let _ = has_hole(&call);
-    let _ = fill_hole(&arena, &call, &KtExpr::null());
-    let _ = substitute(&arena, &call, id, &KtExpr::null());
 }

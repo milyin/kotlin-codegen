@@ -1,8 +1,6 @@
 # kotlin-codegen
 
-A declaration model and renderer for generating Kotlin source code — a
-KotlinPoet-style "spec model with raw code bodies", implemented in Rust with
-zero dependencies.
+A declaration model and renderer for generating Kotlin source code.
 
 Declarations (files, classes, functions, properties, parameters, types,
 annotations) are typed model values (`KtFile`, `KtClass`, `KtFun`, `KtType`,
@@ -16,13 +14,12 @@ the result out on disk.
 
 ## Why
 
-If you're generating Kotlin source from another language (a code generator,
-a build script, an FFI binding tool, anything that needs to emit `.kt`
-files), you want to build up classes and functions as structured data rather
-than concatenating strings by hand — imports, indentation, and naming get
-error-prone fast when done manually. `kotlin-codegen` gives you that
-structure for declarations while staying out of the way for the actual
-statement bodies, which are just Kotlin text you write directly.
+This crate was made for the [prebindgen-jni](https://crates.io/crates/prebindgen-jni)
+library, which generates JNI bindings for Rust libraries. The existing
+[kotlin-poet-rs](https://crates.io/crates/kotlin-poet-rs) crate was not used
+for Not-Invented-Here reasons and because full control over the code generator was needed.
+
+This crate will be supported as long as `prebindgen-jni` is alive.
 
 ## Status
 
