@@ -103,7 +103,7 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
                 collect_decl_imports(m, sink);
             }
             if let Some(comp) = &c.companion {
-                collect_decl_imports(&KtDecl::Class((**comp).clone()), sink);
+                collect_companion_imports(comp, sink);
             }
         }
         KtDecl::Fun(f) => collect_fun_imports(f, sink),
@@ -116,6 +116,17 @@ fn collect_decl_imports(d: &KtDecl, sink: &mut Vec<String>) {
         }
         KtDecl::TypeAlias { .. } => {}
         KtDecl::Raw { code, .. } => code.collect_imports(sink),
+    }
+}
+
+fn collect_companion_imports(c: &KtCompanion, sink: &mut Vec<String>) {
+    for (_, args) in &c.supertypes {
+        if let Some(args) = args {
+            args.collect_imports(sink);
+        }
+    }
+    for m in &c.members {
+        collect_decl_imports(m, sink);
     }
 }
 
@@ -198,6 +209,60 @@ fn render_ctor_param(p: &KtCtorParam, imports: &mut ImportSet) -> String {
     s
 }
 
+fn render_supertypes(
+    supertypes: &[(KtType, Option<KtCode>)],
+    imports: &mut ImportSet,
+    out: &mut String,
+) {
+    if supertypes.is_empty() {
+        return;
+    }
+    let sts: Vec<String> = supertypes
+        .iter()
+        .map(|(ty, args)| {
+            let t = ty.render(imports);
+            match args {
+                Some(a) => format!("{t}({})", render_code_inline(a)),
+                None => t,
+            }
+        })
+        .collect();
+    out.push_str(&format!(" : {}", sts.join(", ")));
+}
+
+/// A `companion object`: like a class body, but with no primary constructor
+/// and an optional name (absent renders the anonymous form).
+fn render_companion(c: &KtCompanion, level: usize, imports: &mut ImportSet, out: &mut String) {
+    if let Some(doc) = &c.kdoc {
+        render_kdoc(doc, level, out);
+    }
+    for a in &c.annotations {
+        indent(level, out);
+        out.push_str(&format!("@{a}\n"));
+    }
+    indent(level, out);
+    out.push_str(c.vis.prefix());
+    out.push_str("companion object");
+    if let Some(name) = &c.name {
+        out.push(' ');
+        out.push_str(name);
+    }
+    render_supertypes(&c.supertypes, imports, out);
+    if c.members.is_empty() {
+        out.push('\n');
+        return;
+    }
+    out.push_str(" {\n");
+    for (i, m) in c.members.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        render_decl(m, level + 1, imports, out);
+    }
+    indent(level, out);
+    out.push_str("}\n");
+}
+
 fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut String) {
     if let Some(doc) = &c.kdoc {
         render_kdoc(doc, level, out);
@@ -215,15 +280,8 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
     indent(level, out);
     out.push_str(c.vis.prefix());
     out.push_str(c.kind.keyword());
-    // A companion object is normally anonymous (`companion object { … }`,
-    // implicitly named `Companion`). Kotlin also allows naming it
-    // (`companion object Factory { … }`) — which an emitter needs when the
-    // implicit `Companion` would collide with a sibling declaration. An
-    // empty name keeps the anonymous form.
-    if !matches!(c.kind, KtClassKind::Companion) || !c.name.is_empty() {
-        out.push(' ');
-        out.push_str(&c.name);
-    }
+    out.push(' ');
+    out.push_str(&c.name);
     let ctor_params = c.ctor_params();
     if !ctor_params.is_empty() {
         let ps: Vec<String> = ctor_params
@@ -232,20 +290,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
             .collect();
         out.push_str(&format!("({})", ps.join(", ")));
     }
-    if !c.supertypes.is_empty() {
-        let sts: Vec<String> = c
-            .supertypes
-            .iter()
-            .map(|(ty, args)| {
-                let t = ty.render(imports);
-                match args {
-                    Some(a) => format!("{t}({})", render_code_inline(a)),
-                    None => t,
-                }
-            })
-            .collect();
-        out.push_str(&format!(" : {}", sts.join(", ")));
-    }
+    render_supertypes(&c.supertypes, imports, out);
 
     let entries = c.kind.entries();
     let has_body = !entries.is_empty() || !c.members.is_empty() || c.companion.is_some();
@@ -281,7 +326,7 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
         if !first {
             out.push('\n');
         }
-        render_class(comp, level + 1, imports, out);
+        render_companion(comp, level + 1, imports, out);
     }
 
     indent(level, out);
