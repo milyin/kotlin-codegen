@@ -1407,3 +1407,141 @@ fn warn_all_lets_a_generator_adopt_validation_gradually() {
     assert_eq!(merged.len(), 1);
     assert_eq!(warnings.len(), warned.len());
 }
+
+// ── Review follow-ups ────────────────────────────────────────────────────
+
+#[test]
+#[should_panic(expected = "must be a property")]
+fn a_data_class_rejects_a_plain_constructor_parameter() {
+    // Kotlin requires every primary-constructor parameter of a data class to
+    // be a `val`/`var`; a plain one is a compile error, not a style choice.
+    let _ = KtClass::data("P", KtCtorParam::new("x", KtType::int()));
+}
+
+#[test]
+#[should_panic(expected = "must be a property")]
+fn a_data_class_rejects_a_plain_parameter_added_later() {
+    let _ = KtClass::data("P", KtCtorParam::new("x", KtType::int()).val())
+        .ctor_param(KtCtorParam::new("y", KtType::int()));
+}
+
+#[test]
+fn a_data_class_accepts_val_and_var_properties() {
+    let c = KtClass::data("P", KtCtorParam::new("x", KtType::int()).val())
+        .ctor_param(KtCtorParam::new("y", KtType::int()).var());
+    assert_eq!(c.ctor_params().len(), 2);
+}
+
+#[test]
+#[should_panic(expected = "single read-only property")]
+fn a_value_class_rejects_a_var() {
+    // A value class wraps one *read-only* property.
+    let _ = KtClass::value("Id", KtCtorParam::new("v", KtType::long()).var());
+}
+
+#[test]
+#[should_panic(expected = "single read-only property")]
+fn a_value_class_rejects_a_plain_parameter() {
+    let _ = KtClass::value("Id", KtCtorParam::new("v", KtType::long()));
+}
+
+#[test]
+#[should_panic(expected = "name cannot be empty")]
+fn a_named_companion_rejects_an_empty_name() {
+    // Would have rendered `companion object ` with a dangling space.
+    let _ = KtCompanion::named("");
+}
+
+#[test]
+fn a_companion_object_can_extend_a_class() {
+    // Kotlin allows this, the renderer already supported it, but no builder
+    // reached it — the field had to be assigned directly.
+    let c = KtClass::class_("Holder").companion(
+        KtCompanion::new()
+            .extends(KtType::cls("Base"), Some("1"))
+            .implements(KtType::cls("Marker"))
+            .member(KtProperty::val("N").initializer("1")),
+    );
+    let src = render::render_one(&c.into(), "io.test");
+    assert_eq!(
+        body_of(&src),
+        "\
+class Holder {
+    companion object : Base(1), Marker {
+        val N = 1
+    }
+}
+"
+    );
+}
+
+#[test]
+#[should_panic(expected = "only one superclass")]
+fn a_companion_cannot_extend_twice() {
+    let _ = KtCompanion::new()
+        .extends(KtType::cls("A"), None)
+        .extends(KtType::cls("B"), None);
+}
+
+#[test]
+#[should_panic(expected = "`external` is not a modifier here")]
+fn external_with_trailing_space_is_still_rejected() {
+    // An exact-string check would have let this through, and it renders the
+    // keyword just the same.
+    let _ = KtFun::new("f").modifier("external ");
+}
+
+#[test]
+#[should_panic(expected = "`external` is not a modifier here")]
+fn external_inside_a_multi_keyword_modifier_is_rejected() {
+    // Modifier strings may hold several keywords ("final override").
+    let _ = KtFun::new("f").modifier("external inline");
+}
+
+#[test]
+fn a_modifier_merely_containing_external_as_a_substring_is_fine() {
+    let f = KtFun::new("f").modifier("externalish").body(KtCode::new());
+    assert_eq!(f.modifiers, vec!["externalish".to_string()]);
+}
+
+#[test]
+fn scope_paths_have_no_leading_slash_in_the_root_package() {
+    let f = KtFile::new("").decl(
+        KtClass::class_("Outer")
+            .member(KtProperty::val("dup").initializer("1"))
+            .member(KtProperty::val("dup").initializer("2")),
+    );
+    let diags = f.validate();
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].scope, "Outer");
+}
+
+#[test]
+fn three_colliding_imports_all_report_against_the_one_owner() {
+    // `ImportSet` gives the first registration ownership; the diagnostic must
+    // agree, or the report names whichever FQN happened to come last.
+    let f = KtFile::new("io.p")
+        .import("io.a.Same")
+        .import("io.b.Same")
+        .import("io.c.Same");
+    let diags = f.validate();
+    assert_eq!(diags.len(), 2, "{diags:#?}");
+    assert!(diags.iter().all(|d| d.check == Check::ImportCollision));
+    assert!(diags.iter().all(|d| d.message.contains("`io.a.Same`")));
+}
+
+#[test]
+fn kt_decl_variants_stay_close_in_size() {
+    // `KtDecl::Class` is the largest variant; clippy's `large_enum_variant`
+    // fires when it exceeds the next-largest by more than 200 bytes, which it
+    // did when `KtClass` held its companion inline.
+    let class = std::mem::size_of::<KtClass>();
+    let next = std::mem::size_of::<KtFun>()
+        .max(std::mem::size_of::<KtProperty>())
+        .max(std::mem::size_of::<KtFunInterface>());
+    assert!(
+        class <= next + 200,
+        "KtClass is {class} bytes against a next-largest of {next}; \
+         box a field before clippy does it for you"
+    );
+}
