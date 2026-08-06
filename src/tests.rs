@@ -555,6 +555,20 @@ fn merge_files_groups_by_package_and_rejects_duplicates() {
     let d1 = KtFile::new("io.p").decl(KtClass::new(ClassKind::Plain, "A"));
     let d2 = KtFile::new("io.p").decl(KtClass::new(ClassKind::Plain, "A"));
     assert!(merge_files(vec![d1, d2]).is_err());
+
+    let i1 = KtFile::new("io.p").decl(KtFunInterface::new("Handler", KtFun::new("run")));
+    let i2 = KtFile::new("io.p").decl(KtFunInterface::new("Handler", KtFun::new("run")));
+    assert!(merge_files(vec![i1, i2]).is_err());
+
+    let r1 = KtFile::new("io.p").decl(KtDecl::Raw {
+        name: "RawDecl".to_string(),
+        code: Code::new().line("typealias RawDecl = Int"),
+    });
+    let r2 = KtFile::new("io.p").decl(KtDecl::Raw {
+        name: "RawDecl".to_string(),
+        code: Code::new().line("typealias RawDecl = Int"),
+    });
+    assert!(merge_files(vec![r1, r2]).is_err());
 }
 
 #[test]

@@ -88,7 +88,11 @@ pub fn merge_files(fragments: Vec<KtFile>) -> Result<Vec<KtFile>, WriteKotlinErr
             }
             let unique_required = matches!(
                 d,
-                KtDecl::Class(_) | KtDecl::TypeAlias { .. } | KtDecl::Property(_)
+                KtDecl::Class(_)
+                    | KtDecl::FunInterface(_)
+                    | KtDecl::TypeAlias { .. }
+                    | KtDecl::Raw { .. }
+                    | KtDecl::Property(_)
             );
             if unique_required && !d.name().is_empty() && !names.insert(d.name().to_string()) {
                 return Err(WriteKotlinError::Other(format!(
