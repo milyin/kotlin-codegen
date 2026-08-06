@@ -57,6 +57,9 @@ pub struct KtFile {
     /// strings built with pre-shortened type names). Registered into the
     /// file's import set before any declaration renders.
     pub extra_imports: Vec<String>,
+    /// Override the banner line prepended to the rendered file.
+    /// `None` uses [`crate::render::KOTLIN_BANNER`]. `Some("")` suppresses it.
+    pub banner: Option<String>,
 }
 
 impl KtFile {
@@ -65,7 +68,15 @@ impl KtFile {
             package: package.into(),
             decls: Vec::new(),
             extra_imports: Vec::new(),
+            banner: None,
         }
+    }
+
+    /// Override the banner comment prepended to the rendered file.
+    /// Pass `""` to suppress the banner entirely.
+    pub fn banner(mut self, text: impl Into<String>) -> Self {
+        self.banner = Some(text.into());
+        self
     }
 
     pub fn decl(mut self, d: impl Into<KtDecl>) -> Self {
