@@ -1,5 +1,11 @@
 # Catching bad Kotlin at generation time
 
+> **Status: implemented.** Parts A, B, C, D and E landed as the PR chain under
+> the umbrella. This document is the design it was built from; it is kept as the
+> record of *why* each check exists and, just as importantly, why the ones that
+> are absent were left out. The one item still open is the JVM-erasure check,
+> deliberately deferred — see below.
+
 ## The problem
 
 `kotlin-codegen` builds a description of Kotlin source — classes, functions,
@@ -356,16 +362,19 @@ than as a broken build in another repository.
 ## Order of work
 
 Part A first. Every shape it makes unrepresentable is a check that never has to
-be written, so doing it first shrinks Part B.
+be written, so doing it first shrinks Part B. This is the order the chain
+followed:
 
 1. **A — structural changes.** Class-kind payloads, companion type, supertype
-   split, `KtFunSig`, `KtFunBody::External`.
+   split, `KtFunSig`, `KtBody::External`.
 2. **C — utilities.** Identifier predicate, mangler, escaper, package mangler;
    export the two unreachable items.
-3. **B1 — name validity**, on top of C.
-4. **B2 — scope and namespace rewrite.** Also fixes the Part D false positive.
-5. **B3 — remaining shape checks.**
-6. **Diagnostics plumbing and policy**, then the warn-then-error rollout.
+3. **E1 — diagnostics plumbing and policy**, moved ahead of the checks that
+   need it, taking the two pre-existing checks with it.
+4. **B1 — name validity**, on top of C.
+5. **B2 — scope and namespace rewrite.** Also fixes the Part D false positive.
+6. **B3 — remaining shape checks.**
+7. **E2 — `warn_all` for gradual adoption**, plus docs.
 
 ## Effect on `prebindgen-jni`
 

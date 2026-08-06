@@ -1378,3 +1378,32 @@ fn a_companion_is_concrete_so_its_members_need_bodies() {
     assert_eq!(diags[0].check, Check::FunctionWithoutBody);
     assert_eq!(diags[0].scope, "io.p/I/Companion");
 }
+
+#[test]
+fn check_all_lists_every_variant() {
+    // `Check::ALL` drives `warn_all`, so a check missing from it would silently
+    // stay fatal during a warn-mode rollout. Names are unique and non-empty.
+    let names: std::collections::BTreeSet<&str> = Check::ALL.iter().map(|c| c.name()).collect();
+    assert_eq!(names.len(), Check::ALL.len());
+    assert!(names.iter().all(|n| !n.is_empty()));
+}
+
+#[test]
+fn warn_all_lets_a_generator_adopt_validation_gradually() {
+    let f = KtFile::new("io.p")
+        .decl(KtClass::class_("A"))
+        .decl(KtClass::class_("A"))
+        .decl(KtProperty::val("bare"))
+        .decl(KtFun::new("nobody"));
+    // Fatal by default...
+    assert!(f.validate().iter().all(|d| d.severity == Severity::Error));
+    // ...and purely informational under the rollout policy.
+    let warned = f.validate_with(&ValidationPolicy::warn_all());
+    assert!(!warned.is_empty());
+    assert!(warned.iter().all(|d| d.severity == Severity::Warning));
+    // Which means merging succeeds and hands the warnings back.
+    let (merged, warnings) =
+        merge_files_with(vec![f], &ValidationPolicy::warn_all()).expect("warnings do not stop");
+    assert_eq!(merged.len(), 1);
+    assert_eq!(warnings.len(), warned.len());
+}

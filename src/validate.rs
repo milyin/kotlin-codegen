@@ -69,6 +69,22 @@ pub enum Check {
 }
 
 impl Check {
+    /// Every check, so a policy can be built over all of them. Adding a check
+    /// extends this list, which is what keeps
+    /// [`ValidationPolicy::warn_all`] correct as the set grows.
+    pub const ALL: &'static [Check] = &[
+        Check::InvalidIdentifier,
+        Check::InvalidPackage,
+        Check::DuplicateType,
+        Check::DuplicateValue,
+        Check::DuplicateFunction,
+        Check::DuplicateRaw,
+        Check::PropertyWithoutTypeOrValue,
+        Check::EnumEntryMissingArguments,
+        Check::FunctionWithoutBody,
+        Check::ImportCollision,
+    ];
+
     /// The stable, greppable name of this check.
     pub fn name(self) -> &'static str {
         match self {
@@ -167,6 +183,29 @@ impl ValidationPolicy {
     pub fn deny(mut self, check: Check) -> Self {
         self.overrides.insert(check, Some(Severity::Error));
         self
+    }
+
+    /// Downgrade *every* check to a warning.
+    ///
+    /// The way to adopt validation in a generator that already produces
+    /// output: run it in warning mode first, look at what comes back, and
+    /// switch to the default once it is quiet. Reaching a clean run and then
+    /// dropping this call is much less disruptive than having a build start
+    /// failing on output that was fine yesterday.
+    ///
+    /// ```
+    /// use kotlin_codegen::{Check, Severity, ValidationPolicy};
+    /// let policy = ValidationPolicy::warn_all();
+    /// for check in Check::ALL {
+    ///     assert_eq!(policy.severity_of(*check), Some(Severity::Warning));
+    /// }
+    /// ```
+    pub fn warn_all() -> Self {
+        let mut policy = Self::new();
+        for check in Check::ALL {
+            policy = policy.warn(*check);
+        }
+        policy
     }
 
     /// Turn `check` off entirely.
