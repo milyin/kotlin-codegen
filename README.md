@@ -30,7 +30,12 @@ external crates — just a plain declaration model and a renderer.
 
 Licensed under either of
 
-- Apache License, Version 2.0
-- MIT license
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
 
 at your option.
+
+## Releasing
+
+Publishing is automated from GitHub Actions. See [RELEASING.md](RELEASING.md)
+for the release process and [CHANGELOG.md](CHANGELOG.md) for release notes.
