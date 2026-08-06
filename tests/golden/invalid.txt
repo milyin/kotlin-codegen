@@ -1,0 +1,69 @@
+=== diagnostics (default: every check is an error) ===
+error [invalid-identifier] in `io.example.broken`: class name `My-Class` is not a valid Kotlin identifier
+error [invalid-identifier] in `io.example.broken/My-Class`: constructor parameter name `2fast` is not a valid Kotlin identifier
+error [invalid-identifier] in `io.example.broken/My-Class`: function name `object` is not a valid Kotlin identifier
+error [invalid-identifier] in `io.example.broken/My-Class/object`: parameter name `in` is not a valid Kotlin identifier
+error [duplicate-type] in `io.example.broken`: duplicate type `Session`
+error [duplicate-type] in `io.example.broken`: duplicate type `Describable`
+error [duplicate-function] in `io.example.broken`: duplicate function `send(Int)`
+error [duplicate-value] in `io.example.broken/Holder`: duplicate value `id`
+error [duplicate-type] in `io.example.broken/Outer`: companion object `Factory` collides with another type of that name
+error [duplicate-raw] in `io.example.broken`: duplicate raw block `__loader`
+error [property-without-type-or-value] in `io.example.broken`: property `bare` has no type, no value and no accessors
+error [function-without-body] in `io.example.broken`: function `nobody` has no body; only an interface member, or an `abstract` member of an abstract class, may omit one
+error [function-without-body] in `io.example.broken/Base`: function `unimplemented` has no body; only an interface member, or an `abstract` member of an abstract class, may omit one
+error [enum-entry-missing-arguments] in `io.example.broken/Priority`: entry `LOW` passes no arguments, but the enum declares 1 constructor parameter(s)
+error [import-collision] in `io.example.broken`: import simple-name collision: `io.example.a.Codec` and `io.example.b.Codec`
+error [invalid-package] in `io..example.object`: `io..example.object` is not a valid Kotlin package path
+
+=== merging refuses to produce anything ===
+16 Kotlin validation error(s):
+  error [invalid-package] in `io..example.object`: `io..example.object` is not a valid Kotlin package path
+  error [invalid-identifier] in `io.example.broken`: class name `My-Class` is not a valid Kotlin identifier
+  error [invalid-identifier] in `io.example.broken/My-Class`: constructor parameter name `2fast` is not a valid Kotlin identifier
+  error [invalid-identifier] in `io.example.broken/My-Class`: function name `object` is not a valid Kotlin identifier
+  error [invalid-identifier] in `io.example.broken/My-Class/object`: parameter name `in` is not a valid Kotlin identifier
+  error [duplicate-type] in `io.example.broken`: duplicate type `Session`
+  error [duplicate-type] in `io.example.broken`: duplicate type `Describable`
+  error [duplicate-function] in `io.example.broken`: duplicate function `send(Int)`
+  error [duplicate-value] in `io.example.broken/Holder`: duplicate value `id`
+  error [duplicate-type] in `io.example.broken/Outer`: companion object `Factory` collides with another type of that name
+  error [duplicate-raw] in `io.example.broken`: duplicate raw block `__loader`
+  error [property-without-type-or-value] in `io.example.broken`: property `bare` has no type, no value and no accessors
+  error [function-without-body] in `io.example.broken`: function `nobody` has no body; only an interface member, or an `abstract` member of an abstract class, may omit one
+  error [function-without-body] in `io.example.broken/Base`: function `unimplemented` has no body; only an interface member, or an `abstract` member of an abstract class, may omit one
+  error [enum-entry-missing-arguments] in `io.example.broken/Priority`: entry `LOW` passes no arguments, but the enum declares 1 constructor parameter(s)
+  error [import-collision] in `io.example.broken`: import simple-name collision: `io.example.a.Codec` and `io.example.b.Codec`
+
+=== the same model under `warn_all()` ===
+merged 2 file(s) with 16 warning(s); generation continues
+
+=== one check downgraded, another switched off ===
+error [duplicate-type] in `io.example.broken`: duplicate type `Session`
+error [duplicate-type] in `io.example.broken`: duplicate type `Describable`
+warning [duplicate-function] in `io.example.broken`: duplicate function `send(Int)`
+error [duplicate-value] in `io.example.broken/Holder`: duplicate value `id`
+error [duplicate-type] in `io.example.broken/Outer`: companion object `Factory` collides with another type of that name
+error [duplicate-raw] in `io.example.broken`: duplicate raw block `__loader`
+error [property-without-type-or-value] in `io.example.broken`: property `bare` has no type, no value and no accessors
+error [function-without-body] in `io.example.broken`: function `nobody` has no body; only an interface member, or an `abstract` member of an abstract class, may omit one
+error [function-without-body] in `io.example.broken/Base`: function `unimplemented` has no body; only an interface member, or an `abstract` member of an abstract class, may omit one
+error [enum-entry-missing-arguments] in `io.example.broken/Priority`: entry `LOW` passes no arguments, but the enum declares 1 constructor parameter(s)
+error [import-collision] in `io.example.broken`: import simple-name collision: `io.example.a.Codec` and `io.example.b.Codec`
+error [invalid-package] in `io..example.object`: `io..example.object` is not a valid Kotlin package path
+
+=== shapes the model will not build at all ===
+object Foo(x: Int)  — an object has no primary constructor
+    -> `object` has no primary constructor to add parameter `x` to
+data class Foo(x: Int)  — a data class parameter must be a property
+    -> every `data class` constructor parameter must be a property, but `x` is a plain constructor parameter — call `.val()` or `.var()` on it
+value class Foo(var x: Long)  — a value class wraps one read-only property
+    -> `value class` wraps a single read-only property, but `x` is a `var` — call `.val()` on it
+class A : B(x), C(y)  — Kotlin constructs at most one superclass
+    -> class `A` already extends `B`; Kotlin allows only one superclass (use `implements` for interfaces)
+external fun f() { … }  — `external` is a body kind, not a modifier
+    -> `external` is not a modifier here — use `KtFun::external()`, which also rules out giving the function a body
+enum entry on a non-enum class
+    -> `class` is not an enum class; cannot add entry `A`
+companion object with an empty name
+    -> a companion object's name cannot be empty — use `KtCompanion::new()` for the anonymous form
