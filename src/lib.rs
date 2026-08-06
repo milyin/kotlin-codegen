@@ -23,8 +23,8 @@ mod tests;
 pub use code::KtCode;
 pub use file::{merge_files, write_files, WriteKotlinError};
 pub use model::{
-    KtBody, KtClass, KtClassKind, KtCtorParam, KtDecl, KtEnumEntry, KtFile, KtFun, KtFunInterface,
-    KtParam, KtProperty, KtVis,
+    KtBody, KtClass, KtClassKind, KtClassModifier, KtCtorParam, KtDecl, KtEnumEntry, KtFile, KtFun,
+    KtFunInterface, KtParam, KtProperty, KtVis,
 };
 pub use slot::KtPropertyValue;
 pub use types::{ImportSet, KtType};
