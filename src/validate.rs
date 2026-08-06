@@ -270,9 +270,13 @@ impl<'a> Diagnostics<'a> {
 
 impl KtFile {
     /// Every problem in this file, with each check at its default severity
-    /// (error). An empty result means the file is as good as the model can
-    /// prove — see the [module docs](self) for what that does and does not
-    /// cover.
+    /// (error).
+    ///
+    /// An empty result means the file is as good as the *model* can prove:
+    /// names, redeclarations and declaration shapes are checked, and [`Check`]
+    /// enumerates exactly which. Anything needing type resolution, or reading
+    /// the raw text inside [`KtCode`](super::KtCode) bodies, stays the Kotlin
+    /// compiler's job.
     pub fn validate(&self) -> Vec<Diagnostic> {
         self.validate_with(&ValidationPolicy::new())
     }
