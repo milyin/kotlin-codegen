@@ -122,6 +122,30 @@ impl KtType {
         }
     }
 
+    /// Render in **extension-receiver** position — `fun <this>.name()`.
+    ///
+    /// A function type needs parentheses there, or the `.` binds to its return
+    /// type instead: `fun ((Int) -> String).ext()`, never
+    /// `fun (Int) -> String.ext()`. A nullable one is already parenthesized by
+    /// [`Self::render`], so it is left alone.
+    ///
+    /// ```
+    /// use kotlin_codegen::{ImportSet, KtType};
+    /// let mut imports = ImportSet::new("io.p");
+    /// let f = KtType::lambda([("x".to_string(), KtType::int())], KtType::string());
+    /// assert_eq!(f.render_receiver(&mut imports), "((x: Int) -> String)");
+    /// assert_eq!(KtType::string().render_receiver(&mut imports), "String");
+    /// ```
+    pub fn render_receiver(&self, imports: &mut ImportSet) -> String {
+        let rendered = self.render(imports);
+        match self {
+            KtType::Function {
+                nullable: false, ..
+            } => format!("({rendered})"),
+            _ => rendered,
+        }
+    }
+
     /// Render to Kotlin source, registering imports in `imports`.
     pub fn render(&self, imports: &mut ImportSet) -> String {
         match self {

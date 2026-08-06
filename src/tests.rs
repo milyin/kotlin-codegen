@@ -1706,3 +1706,54 @@ fn merging_carries_a_banner_override_into_the_merged_file() {
     .expect("merge");
     assert_eq!(merged[0].banner.as_deref(), Some("// first"));
 }
+
+#[test]
+fn a_function_type_receiver_is_parenthesized() {
+    // `fun (Int) -> String.ext()` parses the `.` against the return type and
+    // does not compile; the receiver needs its own parentheses.
+    let f = KtFun::new("asRaw")
+        .receiver(KtType::lambda(
+            [("value".to_string(), KtType::int())],
+            KtType::string(),
+        ))
+        .body(KtCode::new());
+    let src = render::render_one(&f.into(), "io.p");
+    assert!(
+        src.contains("fun ((value: Int) -> String).asRaw()"),
+        "{src}"
+    );
+}
+
+#[test]
+fn a_nullable_function_type_receiver_is_not_double_parenthesized() {
+    // `KtType::render` already wraps a nullable function type.
+    let f = KtFun::new("asRaw")
+        .receiver(
+            KtType::lambda([("value".to_string(), KtType::int())], KtType::string()).nullable(),
+        )
+        .body(KtCode::new());
+    let src = render::render_one(&f.into(), "io.p");
+    assert!(
+        src.contains("fun ((value: Int) -> String)?.asRaw()"),
+        "{src}"
+    );
+}
+
+#[test]
+fn a_named_receiver_is_rendered_unchanged() {
+    let mut imports = ImportSet::new("io.p");
+    assert_eq!(
+        KtType::cls("io.other.Cb").render_receiver(&mut imports),
+        "Cb"
+    );
+    assert_eq!(
+        KtType::generic("List", [KtType::int()]).render_receiver(&mut imports),
+        "List<Int>"
+    );
+    assert_eq!(
+        KtType::cls("io.other.Cb")
+            .nullable()
+            .render_receiver(&mut imports),
+        "Cb?"
+    );
+}

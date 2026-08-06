@@ -499,7 +499,9 @@ fn render_fun_signature(f: &SigView<'_>, level: usize, imports: &mut ImportSet, 
         out.push_str(&format!("<{}> ", f.generics.join(", ")));
     }
     if let Some(recv) = f.receiver {
-        out.push_str(&recv.render(imports));
+        // Receiver position, not ordinary type position: a function type needs
+        // parentheses here (see `KtType::render_receiver`).
+        out.push_str(&recv.render_receiver(imports));
         out.push('.');
     }
     out.push_str(f.name);

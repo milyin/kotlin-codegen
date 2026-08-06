@@ -334,6 +334,17 @@ fn session_fragment() -> KtFile {
             KtCode::new().line("filterIsInstance<Reply.Value>().map { transform(it.sample) }"),
         );
 
+    // An extension on a *function type*. The receiver needs parentheses here
+    // or the `.` would bind to the return type instead.
+    let as_raw = KtFun::new("asRaw")
+        .vis(KtVis::Internal)
+        .receiver(KtType::lambda(
+            [("sample".to_string(), KtType::cls("Sample"))],
+            KtType::unit(),
+        ))
+        .returns(KtType::cls("io.example.api.internal.RawSink"))
+        .expr_body(KtCode::new().line("RawSink { raw -> this(raw) }"));
+
     KtFile::new("io.example.api")
         // FQNs named only from raw body text, which the model cannot see.
         .imports(["io.example.api.internal.JNINative".to_string()])
@@ -343,6 +354,7 @@ fn session_fragment() -> KtFile {
         .decl(session)
         .decl(summary)
         .decl(map_replies)
+        .decl(as_raw)
         .decl(KtDecl::TypeAlias {
             vis: KtVis::Public,
             name: "SampleList".to_string(),
@@ -396,7 +408,14 @@ fn natives_fragment() -> KtFile {
         ),
     };
 
+    let raw_sink = KtFunInterface::new(
+        "RawSink",
+        KtFunSig::new("accept").param(KtParam::new("reply", KtType::cls("io.example.api.Reply"))),
+    )
+    .vis(KtVis::Internal);
+
     KtFile::new("io.example.api.internal")
+        .decl(raw_sink)
         .decl(natives)
         .decl(loader)
         // An FQN referenced only from raw text the model cannot see.

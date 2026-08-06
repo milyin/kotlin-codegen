@@ -19,6 +19,7 @@ public fun <T : io.example.api.Describable> describeAll(items: List<T>): String 
 package io.example.api
 
 import io.example.api.internal.JNINative
+import io.example.api.internal.RawSink
 import io.example.internal.Guard
 
 /**
@@ -134,6 +135,8 @@ public fun Sample.summary(): String = "$keyExpr (${payload.size} bytes)"
 
 public fun <R> List<Reply>.mapValues(transform: (sample: Sample) -> R): List<R> = filterIsInstance<Reply.Value>().map { transform(it.sample) }
 
+internal fun ((sample: Sample) -> Unit).asRaw(): RawSink = RawSink { raw -> this(raw) }
+
 public typealias SampleList = List<Sample>
 
 --- kotlin/io/example/api/internal.kt ---
@@ -141,6 +144,10 @@ public typealias SampleList = List<Sample>
 package io.example.api.internal
 
 import io.example.api.Reply
+
+internal fun interface RawSink {
+    fun accept(reply: Reply)
+}
 
 /** One-to-one with the exported Rust symbols. */
 internal object JNINative {
