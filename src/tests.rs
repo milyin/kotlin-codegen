@@ -651,7 +651,7 @@ fn delegated_property_renders_by_clause() {
 /// recorded — so a position the prepass skips renders `Factory.make()` and
 /// never emits `import io.example.Factory`, i.e. uncompilable Kotlin.
 #[test]
-fn every_expression_slot_contributes_its_raw_imports() {
+fn every_kt_code_position_contributes_its_raw_imports() {
     fn code(text: &str, fqn: &str) -> KtCode {
         KtCode::new().line(text).import(fqn)
     }
