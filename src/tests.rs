@@ -783,6 +783,54 @@ fn interface_cannot_take_ctor_params() {
 }
 
 #[test]
+#[should_panic(expected = "has no primary constructor")]
+fn object_ctor_has_no_visibility_to_set() {
+    let _ = KtClass::object_("Obj").ctor_vis(KtVis::Internal);
+}
+
+#[test]
+#[should_panic(expected = "an enum class constructor must be private")]
+fn enum_ctor_cannot_be_internal() {
+    let _ = KtClass::enum_("Kind").ctor_vis(KtVis::Internal);
+}
+
+#[test]
+#[should_panic(expected = "a sealed class constructor must be private")]
+fn sealed_class_ctor_cannot_be_public() {
+    let _ = KtClass::class_with(KtClassModifier::Sealed, "S").ctor_vis(KtVis::Public);
+}
+
+#[test]
+fn restricted_kinds_still_accept_private_and_default() {
+    // The two visibilities Kotlin does allow there, plus the unrestricted
+    // kinds, which take anything.
+    for k in [
+        KtClass::enum_("Kind").ctor_vis(KtVis::Private),
+        KtClass::class_with(KtClassModifier::Sealed, "S").ctor_vis(KtVis::Default),
+        KtClass::class_with(KtClassModifier::Abstract, "A").ctor_vis(KtVis::Internal),
+        KtClass::data("D", KtCtorParam::new("x", KtType::int()).val()).ctor_vis(KtVis::Private),
+    ] {
+        let _ = KtFile::new("p").decl(KtDecl::Class(k)).render();
+    }
+}
+
+#[test]
+fn internal_ctor_renders_the_explicit_keyword() {
+    let out = KtFile::new("p")
+        .decl(KtDecl::Class(
+            KtClass::class_("H")
+                .vis(KtVis::Public)
+                .ctor_param(KtCtorParam::new("ptr", KtType::long()))
+                .ctor_vis(KtVis::Internal),
+        ))
+        .render();
+    assert!(
+        out.contains("public class H internal constructor(ptr: Long)"),
+        "{out}"
+    );
+}
+
+#[test]
 #[should_panic(expected = "is not an enum class")]
 fn non_enum_cannot_take_entries() {
     let _ = KtClass::class_("C").entry(KtEnumEntry::new("A"));

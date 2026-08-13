@@ -98,6 +98,11 @@ pub fn merge_files_with(
             merged.decls.push(decl);
         }
         merged.extra_imports.extend(frag.extra_imports);
+        for a in frag.file_annotations {
+            if !merged.file_annotations.contains(&a) {
+                merged.file_annotations.push(a);
+            }
+        }
         // A banner override belongs to the package, not to whichever fragment
         // happened to carry it, so the first fragment that sets one wins and
         // later fragments do not silently clear it.

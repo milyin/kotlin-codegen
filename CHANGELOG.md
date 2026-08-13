@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.0 - 2026-08-14
+
+Minor rather than patch: both additions are new public fields on the public
+structs `KtClass` and `KtFile`, which breaks any downstream struct literal or
+exhaustive destructuring.
+
+### Added
+
+- `KtClass::ctor_vis` renders an explicit primary constructor with a
+  visibility modifier: `public class Foo internal constructor(ptr: Long)`. A
+  class that is public but whose raw-pointer constructor must not be callable
+  from another module had no representation before.
+- `KtFile::file_annotation` renders `@file:…` lines above the `package`
+  declaration; merging a package's fragments unions them. Needed for
+  `@file:OptIn(...)`, which is how generated code opts in to its own
+  `@RequiresOptIn`-marked API.
+
 ## 0.2.0 - 2026-08-06
 
 Breaking: a `0.x` crate signals incompatibility by raising the minor, and much
