@@ -167,6 +167,8 @@ fn session_fragment() -> KtFile {
     let base = KtClass::class_with(KtClassModifier::Abstract, "NativeHandle")
         .vis(KtVis::Public)
         .kdoc("Owns a raw pointer into Rust and frees it exactly once.")
+        // The class is public; minting one from an arbitrary `Long` is not.
+        .ctor_vis(KtVis::Internal)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
         .implements(KtType::cls("AutoCloseable"))
         .member(
@@ -195,6 +197,7 @@ fn session_fragment() -> KtFile {
     let session = KtClass::class_with(KtClassModifier::Open, "Session")
         .vis(KtVis::Public)
         .annotation("Suppress(\"unused\")")
+        .ctor_vis(KtVis::Internal)
         .ctor_param(KtCtorParam::new("initialPtr", KtType::long()))
         .extends(KtType::cls("NativeHandle"), Some("initialPtr"))
         .implements(KtType::cls("io.example.api.Describable"))
@@ -350,6 +353,9 @@ fn session_fragment() -> KtFile {
         );
 
     KtFile::new("io.example.api")
+        // Rendered as `@file:OptIn(...)` above `package` — Kotlin resolves it
+        // against the file's imports even though those come after.
+        .file_annotation("OptIn(ExperimentalStdlibApi::class)")
         // FQNs named only from raw body text, which the model cannot see.
         .imports(["io.example.api.internal.JNINative".to_string()])
         .decl(base)

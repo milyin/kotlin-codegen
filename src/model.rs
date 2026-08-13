@@ -39,6 +39,9 @@ pub struct KtFile {
     /// Override the banner line prepended to the rendered file.
     /// `None` uses the default banner constant from the renderer. `Some("")` suppresses it.
     pub banner: Option<String>,
+    /// File-level annotations, rendered as `@file:{a}` before the `package`
+    /// line. Merging a package's fragments unions them.
+    pub file_annotations: Vec<String>,
 }
 
 impl KtFile {
@@ -48,7 +51,16 @@ impl KtFile {
             decls: Vec::new(),
             extra_imports: Vec::new(),
             banner: None,
+            file_annotations: Vec::new(),
         }
+    }
+
+    /// Add a file-level annotation, e.g. `OptIn(Foo::class)`. Rendered as
+    /// `@file:OptIn(Foo::class)` above the `package` line. Kotlin resolves
+    /// these against the file's imports despite the earlier position.
+    pub fn file_annotation(mut self, a: impl Into<String>) -> Self {
+        self.file_annotations.push(a.into());
+        self
     }
 
     /// Override the banner comment prepended to the rendered file.
@@ -617,6 +629,10 @@ pub struct KtClass {
     pub kind: KtClassKind,
     pub name: String,
     pub vis: KtVis,
+    /// Visibility of the primary constructor. Anything but [`KtVis::Default`]
+    /// renders the explicit `constructor` keyword: `class Foo internal
+    /// constructor(…)`.
+    pub ctor_vis: KtVis,
     pub annotations: Vec<String>,
     pub kdoc: Option<String>,
     /// What the class extends and implements.
@@ -634,6 +650,7 @@ impl KtClass {
             kind,
             name: name.into(),
             vis: KtVis::Default,
+            ctor_vis: KtVis::Default,
             annotations: Vec::new(),
             kdoc: None,
             supertypes: KtSupertypes::default(),
@@ -725,6 +742,29 @@ impl KtClass {
 
     pub fn vis(mut self, v: KtVis) -> Self {
         self.vis = v;
+        self
+    }
+    /// Restrict the primary constructor: `class Foo internal constructor(…)`.
+    /// A public class whose pointer-taking constructor is off-limits to other
+    /// modules is the shape this exists for.
+    ///
+    /// # Panics
+    ///
+    /// If this kind has no primary constructor to restrict (`object`,
+    /// `data object`, `interface`, `sealed interface`).
+    pub fn ctor_vis(mut self, v: KtVis) -> Self {
+        assert!(
+            matches!(
+                self.kind,
+                KtClassKind::Class { .. }
+                    | KtClassKind::Data { .. }
+                    | KtClassKind::Value { .. }
+                    | KtClassKind::Enum { .. }
+            ),
+            "`{}` has no primary constructor whose visibility could be set",
+            self.kind.keyword(),
+        );
+        self.ctor_vis = v;
         self
     }
     pub fn annotation(mut self, a: impl Into<String>) -> Self {

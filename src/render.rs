@@ -57,6 +57,9 @@ impl KtFile {
             out.push_str(banner_text);
             out.push('\n');
         }
+        for a in &self.file_annotations {
+            out.push_str(&format!("@file:{a}\n"));
+        }
         if !self.package.is_empty() {
             out.push_str(&format!("package {}\n", self.package));
         }
@@ -295,6 +298,15 @@ fn render_class(c: &KtClass, level: usize, imports: &mut ImportSet, out: &mut St
     out.push(' ');
     out.push_str(&c.name);
     let ctor_params = c.ctor_params();
+    // An explicit `constructor` keyword is only needed to carry a visibility
+    // modifier; Kotlin requires the parameter list to follow it, so a
+    // restricted constructor with no parameters still renders `constructor()`.
+    if !matches!(c.ctor_vis, KtVis::Default) {
+        out.push_str(&format!(" {}constructor", c.ctor_vis.prefix()));
+        if ctor_params.is_empty() {
+            out.push_str("()");
+        }
+    }
     if !ctor_params.is_empty() {
         let ps: Vec<String> = ctor_params
             .iter()
