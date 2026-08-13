@@ -631,7 +631,8 @@ pub struct KtClass {
     pub vis: KtVis,
     /// Visibility of the primary constructor. Anything but [`KtVis::Default`]
     /// renders the explicit `constructor` keyword: `class Foo internal
-    /// constructor(…)`.
+    /// constructor(…)`. Set it through [`KtClass::ctor_vis`], which rejects
+    /// the combinations Kotlin does.
     pub ctor_vis: KtVis,
     pub annotations: Vec<String>,
     pub kdoc: Option<String>,
@@ -748,22 +749,45 @@ impl KtClass {
     /// A public class whose pointer-taking constructor is off-limits to other
     /// modules is the shape this exists for.
     ///
+    /// On a `data class` it is legal but leaky — the generated `copy()` still
+    /// exposes the constructor, which kotlinc warns about and rejects from
+    /// language version 2.5. Pair it with
+    /// `.annotation("ConsistentCopyVisibility")`.
+    ///
     /// # Panics
     ///
     /// If this kind has no primary constructor to restrict (`object`,
-    /// `data object`, `interface`, `sealed interface`).
+    /// `data object`, `interface`, `sealed interface`), or if Kotlin would
+    /// reject the visibility for this kind: an `enum class` and a `sealed
+    /// class` constructor must be private (`KtVis::Default` or
+    /// [`KtVis::Private`] — Kotlin also allows `protected` on a sealed class,
+    /// which [`KtVis`] cannot spell).
     pub fn ctor_vis(mut self, v: KtVis) -> Self {
-        assert!(
-            matches!(
-                self.kind,
-                KtClassKind::Class { .. }
-                    | KtClassKind::Data { .. }
-                    | KtClassKind::Value { .. }
-                    | KtClassKind::Enum { .. }
+        // Kotlin restricts the constructor of an enum class and of a sealed
+        // class to `private` (sealed also allows `protected`, which `KtVis`
+        // cannot spell). `Default` is always fine — it renders no `constructor`
+        // keyword at all, leaving Kotlin's own implicit visibility.
+        let restricted = match &self.kind {
+            KtClassKind::Enum { .. } => Some("an enum class"),
+            KtClassKind::Class {
+                modifier: Some(KtClassModifier::Sealed),
+                ..
+            } => Some("a sealed class"),
+            KtClassKind::Class { .. } | KtClassKind::Data { .. } | KtClassKind::Value { .. } => {
+                None
+            }
+            _ => panic!(
+                "`{}` has no primary constructor whose visibility could be set",
+                self.kind.keyword(),
             ),
-            "`{}` has no primary constructor whose visibility could be set",
-            self.kind.keyword(),
-        );
+        };
+        if let Some(what) = restricted {
+            assert!(
+                matches!(v, KtVis::Default | KtVis::Private),
+                "{what} constructor must be private; `{}` is not accepted",
+                v.prefix().trim(),
+            );
+        }
         self.ctor_vis = v;
         self
     }
